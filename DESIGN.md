@@ -219,7 +219,13 @@ Order matters; each step has a "done when".
       (`pvc-yagi-a_2027-01-01.json`); unknown fields ignored; newer schemas refused with a clear message;
       bands with out-of-band detection; an ASSUMED Gaussian stand-in profile for use before a calibration.
 - [x] Sweep fit: slide pattern over (angle, dB) samples → bearing + sigma. Gaussian fallback.
-- [ ] Profile builder from calibration passes (boresight, widths, F/B, repeatability, lag fit).
+- [x] Profile builder from calibration passes (boresight, widths, F/B, repeatability, lag fit):
+      `Calibration.kt` (`CalibrationBuilder`, `CalPass`, `CalibrationResult.toProfile`). Per-pass lobe centre
+      (centroid of the top 6 dB), lag from the opposite centre shift in the two sweep directions (needs timing),
+      per-pass peak normalization (cancels source drift), median per angle bin, small gaps interpolated.
+      Reports warnings in plain language: rear not swept (F/B unknown), lag not measured, single pass,
+      scatter, drift, weak signal. Recovered in tests: bearing within 1 deg, lag within 0.08 s of 0.3 s,
+      3 dB width within 4 deg, F/B within 2 dB. Also fixed `frontToBackDb` to use the strongest rear lobe.
       *Done when:* simulated calibration recovers a known pattern within tolerance.
 
 **Phase 3 — Android shell, manual input**

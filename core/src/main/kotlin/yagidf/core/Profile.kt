@@ -108,7 +108,7 @@ data class AntennaProfile(
     fun beamwidth10dB(freqMHz: Double): Double = patternFor(freqMHz).pattern.beamwidthDeg(10.0)
     fun frontToBackDb(freqMHz: Double): Double {
         val p = patternFor(freqMHz).pattern
-        return -((150..210).minOf { p.relDbAt(it.toDouble()) })   // weakest level in the rear sector, positive number
+        return -((150..210).maxOf { p.relDbAt(it.toDouble()) })   // strongest rear lobe, as a positive number of dB down
     }
 
     /** A safe file name built from the human-readable name and the date, e.g. "pvc-yagi-a_2027-01-01.json". */

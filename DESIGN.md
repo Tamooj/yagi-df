@@ -166,6 +166,9 @@ pre-research notes; where they disagree with that file, the file wins.
   sessions re-processed. Sessions exportable (CSV/GPX/KML), imports for replay.
 - Show confidence everywhere: GPS accuracy, bearing sigma, fit quality, "weak geometry" warnings.
 - Near-field: prompt to add attenuation when the level pegs.
+- "No signal" sanity check: if a sweep shows only flat noise (level near the floor, rising with RBW like
+  noise, no lobe), say so plainly ("no signal above the noise: check the antenna connection, input port
+  and frequency") instead of fitting a meaningless bearing. Found the hard way during bench testing.
 - Unit tests plus a simulator with noise, multipath-style outliers and bad geometry, so accuracy claims
   are measured before field use.
 

@@ -89,7 +89,8 @@ def main():
                 print("   data 2 :", describe(data))
                 print(f"   mean difference (scanraw - data): {statistics.fmean(vals) - statistics.fmean(data):+.2f} dB")
 
-            print("\n== RBW effect on a narrowband carrier (level should stay ~constant)")
+            print("\n== RBW effect (FM broadcast is WIDEBAND, +/-75 kHz, so its level rises with RBW and"
+                  "\n   fluctuates at narrow RBW; only a narrowband carrier stays flat)")
             for r in ("10", "30", "100"):
                 sh.cmd(f"rbw {r}")
                 vals, _, _ = sh.scanraw(f, 3000, 1)

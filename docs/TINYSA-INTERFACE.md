@@ -139,6 +139,28 @@ only). Scripts: `tools/tinysa_timing.py`, `tinysa_scaling.py`, `tinysa_longscan.
   fixed 32 kHz and `auto` picked 621 kHz. The scripts now read the original RBW first and put back that
   exact value (the unit was corrected by hand after the first runs). Always snapshot before changing.
 
+## FM broadcast check on a real signal (2027-01-01)
+
+Setup: 24 in telescoping whip straight onto the **low** input, no pad, `mode low input`.
+
+- **First attempts saw nothing** (flat noise near -100 dBm, no peaks). The unit's own screen then showed
+  clear stations (marker 99.325 MHz at -56.0 dBm, floor about -90 dBm). The same scripts then saw the
+  stations too, so the antenna was most likely not connected properly during the first runs (not proven).
+  Lesson: check the unit's own screen before suspecting the code. `tools/tinysa_trace.py` dumps the live
+  sweep and trace read-only for comparison with the screen; `--scan` also compares `scan` output.
+- **Serial matches the screen:** `data 2` and `scan` over 88 to 110 MHz both show the stations, strongest
+  about -60 to -62 dBm at the analyzer, median about -88 dBm. A marker peak on screen (-56 dBm) reads a few
+  dB above the sampled serial values; FM fluctuates several dB between sweeps, so this is not a fault.
+- **FM broadcast is wideband, not a steady carrier.** At 104.28 MHz in zero-span: sd 5 to 8.5 dB at 30 kHz
+  RBW, mean -69 dBm, peaks near -60 dBm (matching the survey peak). Level rises with RBW (mean -73.2 dBm at
+  10 kHz, -70.7 at 30 kHz, -62.6 at 100 kHz), as expected for +/-75 kHz deviation. Run-to-run spread of
+  5000-sample means was sd 0.4 dB.
+- **`scanraw` vs `data 2` differ by +3.5 dB in mean** on this fluctuating signal. Inconclusive for scaling:
+  a steady CW or unmodulated narrowband carrier is needed.
+- **Unexplained:** an earlier 30 to 300 MHz survey showed a floor near -71 dBm (about 28 dB above the
+  FM-band floor at the same RBW). It may have been taken with the antenna not connected; repeat it.
+- The unit was left in low-input mode, 88 to 110 MHz, auto RBW (168 kHz), sweeping.
+
 ## Still unverified / to measure on the unit
 
 1. **Absolute level scaling on a real signal** (compare `scanraw` with the on-screen marker or a known source).

@@ -36,7 +36,7 @@ Short, practical notes for taking a bearing. See the [README](../README.md) for 
   - *swept only N degrees:* turn further each side of the signal.
   - *signal varied by only N dB:* nothing clear to fit. Check the frequency, the pad and that the source is on.
   - *fit is poor:* reflections, a fluctuating signal or the wrong beamwidth.
-- Capture files (levels and headings as CSV) are saved to the app's folder on the phone, under `Android/data/io.github.tamooj.yagidf/files`.
+- Capture files (levels and headings as CSV) are saved to the app's folder on the phone, under `Android/data/io.github.tamooj.yagidf/files`. A capture is about 0.4 MB per minute. The **Capture sessions to keep** setting (default 20) deletes the oldest beyond that number after each capture. Copy any you want to keep off the phone first.
 
 ## The tone
 

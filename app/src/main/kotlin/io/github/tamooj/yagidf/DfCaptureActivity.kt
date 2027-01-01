@@ -17,7 +17,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -34,6 +36,8 @@ import yagidf.core.AntennaPattern
 import yagidf.core.DfCapture
 import yagidf.core.HeadingSample
 import yagidf.core.LevelBlock
+import yagidf.core.Pref
+import yagidf.core.Prefs
 import yagidf.core.StepScan
 import yagidf.core.ToneRange
 import java.io.File
@@ -57,6 +61,7 @@ class DfCaptureActivity : Activity(), SensorEventListener {
     private lateinit var seconds: EditText
     private lateinit var padField: EditText
     private lateinit var widthField: EditText
+    private lateinit var keepField: EditText
     private lateinit var knownField: EditText
     private lateinit var startButton: Button
     private lateinit var mountButton: Button
@@ -141,28 +146,36 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         mountOffset = Mount.offsetDeg(this)
         showTrue = Settings.showTrue(this)
         toneAuto = Settings.toneAuto(this)
-        rbwKhz = Settings.text(this, "rbw", "30").toIntOrNull()?.takeIf { it in RBW_CHOICES } ?: 30
+        rbwKhz = Settings.text(this, Prefs.RBW).toIntOrNull()?.takeIf { it in RBW_CHOICES } ?: 30
         toneRange = ToneRange(
-            Settings.text(this, "toneFloor", "").toDoubleOrNull() ?: Double.NaN,
-            Settings.text(this, "toneTop", "").toDoubleOrNull() ?: Double.NaN)
+            Settings.text(this, Prefs.TONE_FLOOR).toDoubleOrNull() ?: Double.NaN,
+            Settings.text(this, Prefs.TONE_TOP).toDoubleOrNull() ?: Double.NaN)
 
         result = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f }
 
         // ---- Settings tab: capture setup on the left, app settings on the right ----
-        fun field(hint: String, value: String, decimal: Boolean) = EditText(this).apply {
+        // A field with a key is saved on every keystroke, so the last value survives the app being closed or replaced.
+        fun field(hint: String, value: String, decimal: Boolean, key: Pref<String>? = null) = EditText(this).apply {
             this.hint = hint; setText(value); setSingleLine()
             inputType = InputType.TYPE_CLASS_NUMBER or (if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0)
+            if (key != null) addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { val v = s.toString().trim(); if (v.isNotEmpty()) Settings.setText(this@DfCaptureActivity, key, v) }
+            })
         }
         val setup = Ui.column(this)
         setup.addView(TextView(this).apply { text = "Capture setup"; textSize = 16f; setTypeface(null, Typeface.BOLD) })
         setup.addView(btn("Connect tinySA") { TinySaHub.connect(this@DfCaptureActivity, ::say) })
         setup.addView(btn("Prepare: input HIGH, attenuation 0") { prepare() })
-        freq = field("signal, MHz", Settings.text(this, "freq", "462.5875"), true)
-        seconds = field("capture seconds", Settings.text(this, "seconds", "60"), false)
-        padField = field("RX pad, dB", Settings.text(this, "pad", "0"), true)
-        widthField = field("assumed beamwidth (3 dB), degrees", Settings.text(this, "width", "65"), true)
+        freq = field("signal, MHz", Settings.text(this, Prefs.FREQ), true, Prefs.FREQ)
+        seconds = field("capture seconds", Settings.text(this, Prefs.SECONDS), false, Prefs.SECONDS)
+        padField = field("RX pad, dB", Settings.text(this, Prefs.PAD), true, Prefs.PAD)
+        widthField = field("assumed beamwidth (3 dB), degrees", Settings.text(this, Prefs.WIDTH), true, Prefs.WIDTH)
+        keepField = field("captures to keep", Settings.text(this, Prefs.KEEP), false, Prefs.KEEP)
         for ((label, f) in listOf("Signal frequency, MHz" to freq, "Capture time, s" to seconds,
-            "RX pad between antenna and tinySA, dB (0 if the pad is on the radio)" to padField, "Assumed Yagi beamwidth (3 dB), deg" to widthField)) {
+            "RX pad between antenna and tinySA, dB (0 if the pad is on the radio)" to padField, "Assumed Yagi beamwidth (3 dB), deg" to widthField,
+            "Capture sessions to keep (the oldest are deleted; about 0.4 MB per minute)" to keepField)) {
             setup.addView(TextView(this).apply { text = label; textSize = 11f })
             setup.addView(f)
         }
@@ -313,15 +326,16 @@ class DfCaptureActivity : Activity(), SensorEventListener {
     }
 
     private fun saveFields() {
-        Settings.setText(this, "freq", freq.text.toString().trim())
-        Settings.setText(this, "seconds", seconds.text.toString().trim())
-        Settings.setText(this, "pad", padField.text.toString().trim())
-        Settings.setText(this, "width", widthField.text.toString().trim())
+        Settings.setText(this, Prefs.FREQ, freq.text.toString().trim())
+        Settings.setText(this, Prefs.SECONDS, seconds.text.toString().trim())
+        Settings.setText(this, Prefs.PAD, padField.text.toString().trim())
+        Settings.setText(this, Prefs.WIDTH, widthField.text.toString().trim())
+        Settings.setText(this, Prefs.KEEP, keepField.text.toString().trim())
     }
 
     private fun saveToneRange() {
-        if (!toneRange.floorDbm.isNaN()) Settings.setText(this, "toneFloor", "%.1f".format(Locale.US, toneRange.floorDbm))
-        if (!toneRange.topDbm.isNaN()) Settings.setText(this, "toneTop", "%.1f".format(Locale.US, toneRange.topDbm))
+        if (!toneRange.floorDbm.isNaN()) Settings.setText(this, Prefs.TONE_FLOOR, "%.1f".format(Locale.US, toneRange.floorDbm))
+        if (!toneRange.topDbm.isNaN()) Settings.setText(this, Prefs.TONE_TOP, "%.1f".format(Locale.US, toneRange.topDbm))
     }
 
     /** Interpolated boom heading (magnetic) at a time on the sensor clock, or null outside the record. */
@@ -352,7 +366,7 @@ class DfCaptureActivity : Activity(), SensorEventListener {
 
     private fun setRbw(k: Int) {
         rbwKhz = k
-        Settings.setText(this, "rbw", k.toString())
+        Settings.setText(this, Prefs.RBW, k.toString())
         for ((v, b) in rbwButtons) {
             b.setTypeface(null, if (v == k) Typeface.BOLD else Typeface.NORMAL)
             b.setTextColor(if (v == k) pal.accent else pal.fg)
@@ -571,8 +585,22 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         File(dir, "df-$stamp-headings.csv").writeText("t_s,heading_mag\n" + hs.joinToString("\n") { "${it.tSec},${it.headingDeg}" })
         File(dir, "df-$stamp-levels.csv").writeText("t_s,dbm\n" + ls.joinToString("\n") { "${it.tSec},${it.dbm}" })
-        "${dir.path}/df-$stamp-*.csv"
+        val removed = pruneCaptures()
+        "${dir.path}/df-$stamp-*.csv" + if (removed > 0) "\nremoved $removed old capture(s) (keeping ${keepCount()})" else ""
     } catch (e: Exception) { "could not save: ${e.message}" }
+
+    private fun keepCount() = (Settings.text(this, Prefs.KEEP).toIntOrNull() ?: 20).coerceIn(1, 1000)
+
+    /** Delete the oldest capture sessions beyond the keep limit. Only touches this screen's df-<stamp>-*.csv files. */
+    private fun pruneCaptures(): Int {
+        val dir = getExternalFilesDir(null) ?: filesDir
+        val pattern = Regex("""df-(\d{8}-\d{6})-(levels|headings)\.csv""")
+        val byStamp = (dir.listFiles() ?: return 0).mapNotNull { f -> pattern.matchEntire(f.name)?.let { it.groupValues[1] to f } }
+            .groupBy({ it.first }, { it.second })
+        val stale = byStamp.keys.sortedDescending().drop(keepCount())      // stamps sort oldest-last when descending
+        for (s in stale) byStamp[s]?.forEach { it.delete() }
+        return stale.size
+    }
 
     companion object {
         /** Points per scanraw command: below the 30,000 already proven on the bench. */

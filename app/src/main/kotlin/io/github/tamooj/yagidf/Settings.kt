@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Color
 import android.view.View
 import android.view.ViewGroup
+import yagidf.core.Pref
+import yagidf.core.Prefs
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -17,7 +19,6 @@ class Palette(
 
 /** User settings, kept in SharedPreferences. Read them where a screen is built; change them on the Settings screen. */
 object Settings {
-    private const val PREFS = "settings"
     val palettes = listOf(
         Palette("Dark", Color.BLACK, 0xFFF2F2F2.toInt(), 0xFF8E8E93.toInt(), 0xFFFFD60A.toInt(), 0xFFFF453A.toInt(), 0xFF1C1C1E.toInt(), 0xFF2C2C2E.toInt(), 0x55FFD60A),
         Palette("Sunlight", Color.WHITE, Color.BLACK, 0xFF555555.toInt(), 0xFFC00000.toInt(), 0xFFC00000.toInt(), 0xFFE8E8E8.toInt(), 0xFFD0D0D0.toInt(), 0x55C00000),
@@ -27,32 +28,32 @@ object Settings {
     /** Set by the Settings screen so other screens rebuild themselves when next shown. */
     @Volatile var changed = false
 
-    private fun p(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    // Every value is declared in core's Prefs, which the PC tests cover. Do not save anything by other means.
 
-    fun themeIndex(ctx: Context) = p(ctx).getInt("theme", 0).coerceIn(0, palettes.size - 1)
-    fun setThemeIndex(ctx: Context, i: Int) = p(ctx).edit().putInt("theme", i).apply()
+    fun themeIndex(ctx: Context) = Prefs.THEME.get(ctx.prefs()).coerceIn(0, palettes.size - 1)
+    fun setThemeIndex(ctx: Context, i: Int) = Prefs.THEME.set(ctx.prefs(), i)
     fun palette(ctx: Context) = palettes[themeIndex(ctx)]
 
-    fun soundOn(ctx: Context) = p(ctx).getBoolean("sound", true)
-    fun setSoundOn(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("sound", v).apply()
+    fun soundOn(ctx: Context) = Prefs.SOUND.get(ctx.prefs())
+    fun setSoundOn(ctx: Context, v: Boolean) = Prefs.SOUND.set(ctx.prefs(), v)
 
     /** 1..4, quarter steps of full volume. */
-    fun volume(ctx: Context) = p(ctx).getInt("volume", 2).coerceIn(1, 4)
-    fun setVolume(ctx: Context, v: Int) = p(ctx).edit().putInt("volume", v).apply()
+    fun volume(ctx: Context) = Prefs.VOLUME.get(ctx.prefs()).coerceIn(1, 4)
+    fun setVolume(ctx: Context, v: Int) = Prefs.VOLUME.set(ctx.prefs(), v)
 
     /** True: the plot turns so the boom points to the top. False: north-up. */
-    fun boomUp(ctx: Context) = p(ctx).getBoolean("boomUp", true)
+    fun boomUp(ctx: Context) = Prefs.BOOM_UP.get(ctx.prefs())
+    fun setBoomUp(ctx: Context, v: Boolean) = Prefs.BOOM_UP.set(ctx.prefs(), v)
 
     /** True: the tone range follows the noise floor and the strongest level heard. False: fixed -105..-40 dBm. */
-    fun toneAuto(ctx: Context) = p(ctx).getBoolean("toneAuto", true)
-    fun setToneAuto(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("toneAuto", v).apply()
-    fun setBoomUp(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("boomUp", v).apply()
+    fun toneAuto(ctx: Context) = Prefs.TONE_AUTO.get(ctx.prefs())
+    fun setToneAuto(ctx: Context, v: Boolean) = Prefs.TONE_AUTO.set(ctx.prefs(), v)
 
-    fun showTrue(ctx: Context) = p(ctx).getBoolean("showTrue", true)
-    fun setShowTrue(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("showTrue", v).apply()
+    fun showTrue(ctx: Context) = Prefs.SHOW_TRUE.get(ctx.prefs())
+    fun setShowTrue(ctx: Context, v: Boolean) = Prefs.SHOW_TRUE.set(ctx.prefs(), v)
 
-    fun text(ctx: Context, key: String, default: String): String = p(ctx).getString(key, default)!!
-    fun setText(ctx: Context, key: String, v: String) = p(ctx).edit().putString(key, v).apply()
+    fun text(ctx: Context, p: Pref<String>): String = p.get(ctx.prefs())
+    fun setText(ctx: Context, p: Pref<String>, v: String) = p.set(ctx.prefs(), v)
 }
 
 /** Apply a palette to a whole view tree: page colour, text colour, field and button colours. */

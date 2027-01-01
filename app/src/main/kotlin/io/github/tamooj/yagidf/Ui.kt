@@ -7,6 +7,7 @@ import android.view.WindowInsets
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import yagidf.core.Angles
+import yagidf.core.Prefs
 
 /** Small layout helpers: the phone sits sideways on the Yagi, so screens are landscape with two columns. */
 object Ui {
@@ -35,11 +36,9 @@ object Ui {
 
 /** How the phone is twisted on the boom: degrees added to the phone's back-of-phone heading to get the boom heading. */
 object Mount {
-    private const val PREFS = "mount"
-
-    fun offsetDeg(ctx: Context): Double = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat("offset", 0f).toDouble()
+    fun offsetDeg(ctx: Context): Double = Prefs.MOUNT_OFFSET.get(ctx.prefs()).toDouble()
 
     fun setOffsetDeg(ctx: Context, deg: Double) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat("offset", Angles.wrap180(deg).toFloat()).apply()
+        Prefs.MOUNT_OFFSET.set(ctx.prefs(), Angles.wrap180(deg).toFloat())
     }
 }

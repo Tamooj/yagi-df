@@ -65,6 +65,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Set `sdk.dir` in `local.properties` (not committed) if Android Studio hasn't done it for you. The USB serial driver is [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android), pulled from JitPack.
 
+## Saved settings and their tests
+
+Every value the app remembers between runs is declared once, in [`core/.../Prefs.kt`](core/src/main/kotlin/yagidf/core/Prefs.kt), with a sample value. The tests in `PrefsTest` then write each sample, read it back, check the defaults, check that no two values share a key, and simulate closing and reopening the app. A further test fails if any app code saves settings any other way. To remember a new value, add it to `Prefs` and read and write it through that entry; the tests pick it up automatically.
+
 ## Safety
 
 - **The tinySA input is damaged by more than +10 dBm (and 10 VDC).** A handheld radio keyed a few metres from an antenna can exceed that. Keep an attenuator between the antenna and the analyzer, or on the transmitter, whenever one is nearby. The app stops a capture by itself if the analyzer sees more than -5 dBm.

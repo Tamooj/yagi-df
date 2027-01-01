@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.Build
 import devlog.DevLogClient
+import yagidf.core.Prefs
 
 /**
  * DEVELOPMENT ONLY. Holds the single dev-stream connection shared by all screens, and remembers whether it was on.
@@ -14,15 +15,14 @@ object DevStream {
     @Volatile var client: DevLogClient? = null
         private set
 
-    private const val PREFS = "devstream"
-
-    fun host(ctx: Context): String = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("host", "")!!
-    fun wantedOn(ctx: Context): Boolean = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", false)
+    fun host(ctx: Context): String = Prefs.DEVSTREAM_HOST.get(ctx.prefs())
+    fun wantedOn(ctx: Context): Boolean = Prefs.DEVSTREAM_ON.get(ctx.prefs())
 
     @Synchronized
     fun start(ctx: Context, host: String, sm: SensorManager) {
         if (client != null) return
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("host", host).putBoolean("on", true).apply()
+        Prefs.DEVSTREAM_HOST.set(ctx.prefs(), host)
+        Prefs.DEVSTREAM_ON.set(ctx.prefs(), true)
         val c = DevLogClient(host, 9777, "phone-${Build.MODEL}")
         c.log("info", "stream started: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         val wanted = setOf(Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_GAME_ROTATION_VECTOR, Sensor.TYPE_GYROSCOPE, Sensor.TYPE_MAGNETIC_FIELD)
@@ -37,7 +37,7 @@ object DevStream {
     fun stop(ctx: Context) {
         val c = client ?: return
         client = null
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("on", false).apply()
+        Prefs.DEVSTREAM_ON.set(ctx.prefs(), false)
         Thread { c.log("info", "stream stopped by user"); c.close() }.start()
     }
 }

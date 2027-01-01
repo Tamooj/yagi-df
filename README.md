@@ -96,4 +96,4 @@ The app can stream raw sensor and capture data to a listener on the same network
 
 ## Licence
 
-Not yet chosen. Until a licence is added, all rights are reserved.
+GNU General Public License, version 3. See [LICENSE](LICENSE). You are free to use, study, change and share this software, and if you distribute a modified version it must stay under the same licence with its source available.

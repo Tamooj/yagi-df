@@ -41,6 +41,44 @@ class DfCaptureTest {
         assertEquals(5.0, Angles.wrap180(r.fit.bearingDeg - 5.0) + 5.0, 1.5)
     }
 
+    @Test fun oneWayCircleDoesNotTradeDelayForBearing() {
+        // Real beam (70 deg wide) is wider than the assumed 50 deg. A free delay used to absorb the mismatch.
+        val wide = AntennaPattern.gaussian(70.0, 25.0)
+        val sim = Simulator(11)
+        val rate = 30.0
+        fun hd(t: Double) = Angles.wrap360(rate * t)
+        val headings = (0..1200).map { HeadingSample(it / 100.0, hd(it / 100.0)) }
+        val levels = (0 until 240).map { i ->
+            val t = i / 20.0
+            LevelBlock(t + 0.02, -60.0 + wide.relDbAt(hd(t) - 200.0) + sim.gaussian() * 1.0)
+        }
+        val r = assertNotNull(DfCapture.solve(levels, headings, pattern, 0.0))
+        assertTrue(r.levelDelaySec <= 0.04 + 1e-9, "delay ${r.levelDelaySec}")
+        assertEquals(200.0, r.fit.bearingDeg, 3.0)
+        assertTrue(r.warnings.any { it.contains("One-way sweep") }, r.warnings.toString())
+    }
+
+    @Test fun reversalIsDetected() {
+        assertTrue(DfCapture.reverses((0..2000).map { HeadingSample(it / 100.0, Angles.wrap360(90 + 60 * sin(2 * PI * 0.2 * it / 100.0))) }))
+        assertTrue(!DfCapture.reverses((0..1200).map { HeadingSample(it / 100.0, Angles.wrap360(30.0 * it / 100.0)) }))
+    }
+
+    @Test fun floorLevelReadingsDoNotDragTheFit() {
+        // Weak source: the real beam is 22 dB above a -114 dBm floor, and the back half of the circle is just floor.
+        val wide = AntennaPattern.gaussian(65.0, 40.0)
+        val sim = Simulator(21)
+        fun hd(t: Double) = Angles.wrap360(30.0 * t)
+        val headings = (0..1200).map { HeadingSample(it / 100.0, hd(it / 100.0)) }
+        val levels = (0 until 240).map { i ->
+            val t = i / 20.0
+            val lvl = -92.0 + wide.relDbAt(hd(t) - 115.0) + sim.gaussian() * 1.0
+            LevelBlock(t + 0.02, 10 * Math.log10(Math.pow(10.0, lvl / 10) + Math.pow(10.0, -114.0 / 10)))   // signal + floor, in power
+        }
+        val r = assertNotNull(DfCapture.solve(levels, headings, AntennaPattern.gaussian(65.0, 20.0), 0.0))
+        assertEquals(115.0, r.fit.bearingDeg, 6.0)
+        assertTrue(r.warnings.any { it.contains("noise floor") }, r.warnings.toString())
+    }
+
     @Test fun noSignalIsFlagged() {
         val sim = Simulator(2)
         val h = (0..2000).map { HeadingSample(it / 100.0, Angles.wrap360(90 + 60 * sin(2 * PI * 0.2 * it / 100.0))) }

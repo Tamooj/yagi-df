@@ -73,6 +73,23 @@ class TinySaTest {
         assertTrue(s.tFirstSec >= s.tCommandSec && s.tLastSec >= s.tFirstSec)
     }
 
+    @Test fun progressBatchesCoverEveryPointOnceInOrder() {
+        val sh = TinySaShell(FakeTinySa(chunkSize = 5) { i -> -90.0 + i * 0.25 })
+        sh.wake()
+        val seen = ArrayList<Pair<Int, Int>>()
+        var ok = true
+        val s = sh.scanRaw(1, 1, 1000, progressEvery = 150) { dbm, from, to, _ ->
+            seen += from to to
+            for (i in from until to) if (Math.abs(dbm[i] - (-90.0 + i * 0.25)) > 1.0 / 32) ok = false
+        }
+        assertTrue(ok)
+        assertEquals(1000, s.dbm.size)
+        assertEquals(0, seen.first().first)
+        assertEquals(1000, seen.last().second)
+        for (k in 1 until seen.size) assertEquals(seen[k - 1].second, seen[k].first)
+        assertTrue(seen.size in 6..8, "batches: ${seen.size}")
+    }
+
     @Test fun replyAfterScanIsClean() {
         val sh = TinySaShell(FakeTinySa())
         sh.wake()

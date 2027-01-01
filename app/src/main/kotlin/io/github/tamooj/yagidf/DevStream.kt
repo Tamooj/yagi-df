@@ -16,7 +16,7 @@ object DevStream {
 
     private const val PREFS = "devstream"
 
-    fun host(ctx: Context): String = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("host", "192.168.1.23")!!
+    fun host(ctx: Context): String = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("host", "")!!
     fun wantedOn(ctx: Context): Boolean = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("on", false)
 
     @Synchronized

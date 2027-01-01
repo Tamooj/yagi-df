@@ -114,7 +114,11 @@ class TinySaShell(private val link: ByteLink, private val nowNs: () -> Long = Sy
      * option bit 1 = send each point as measured (use this for time series).
      * dBm = raw / 32 - 128.
      */
-    fun scanRaw(startHz: Long, stopHz: Long, points: Int, option: Int = 1, timeoutMs: Int = 30_000): RawScan {
+    fun scanRaw(
+        startHz: Long, stopHz: Long, points: Int, option: Int = 1, timeoutMs: Int = 30_000,
+        progressEvery: Int = 0,
+        onProgress: ((dbm: DoubleArray, from: Int, to: Int, tSec: Double) -> Unit)? = null,
+    ): RawScan {
         val text = "scanraw $startHz $stopHz $points $option"
         check(text)
         if (option and 2 != 0) throw TinySaException("continuous scanraw is not supported here (it runs until input is sent)")
@@ -129,6 +133,7 @@ class TinySaShell(private val link: ByteLink, private val nowNs: () -> Long = Sy
         }
         val v = DoubleArray(points)
         var first = 0.0
+        var reported = 0
         for (i in 0 until points) {
             val h = readByte(deadline)
             if (h != 'x'.code) throw TinySaException("scan frame error at point $i: expected 'x', got $h")
@@ -137,8 +142,14 @@ class TinySaShell(private val link: ByteLink, private val nowNs: () -> Long = Sy
             if (lo < 0 || hi < 0) throw TinySaException("scan data cut short at point $i of $points")
             if (i == 0) first = sec()
             v[i] = (lo or (hi shl 8)) / 32.0 - 128.0
+            // Live feedback while the scan is still running: hand over each batch of new points as it arrives.
+            if (onProgress != null && progressEvery > 0 && i + 1 - reported >= progressEvery) {
+                onProgress(v, reported, i + 1, sec())
+                reported = i + 1
+            }
         }
         val last = sec()
+        if (onProgress != null && progressEvery > 0 && reported < points) onProgress(v, reported, points, last)
         if (readByte(deadline) != '}'.code) throw TinySaException("scan data did not end with '}'")
         readUntilPrompt(3000)
         return RawScan(v, t0, first, last)

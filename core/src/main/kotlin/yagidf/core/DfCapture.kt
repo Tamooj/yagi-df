@@ -39,6 +39,31 @@ object DfCapture {
         return out
     }
 
+    /** Readings this close to the noise floor are left out of the bearing fit. */
+    const val FLOOR_MARGIN_DB = 4.0
+
+    /** The weakest readings count as analyzer floor only if they are below this (tinySA floor is about -115 dBm). */
+    const val ANALYZER_FLOOR_CEILING_DBM = -100.0
+
+    /** Delay assumed when the sweep never reverses (bench measurements: 0.02 s, 0.08 s to the first point). */
+    val ONE_WAY_DELAY = 0.02..0.04
+
+    /** True if the heading goes back on itself: total movement clearly exceeds the width swept. */
+    fun reverses(headings: List<HeadingSample>): Boolean {
+        if (headings.size < 2) return false
+        var u = headings.first().headingDeg
+        var lo = u
+        var hi = u
+        var travel = 0.0
+        for (k in 1 until headings.size) {
+            val step = Angles.wrap180(headings[k].headingDeg - headings[k - 1].headingDeg)
+            u += step; travel += abs(step)
+            lo = minOf(lo, u); hi = maxOf(hi, u)
+        }
+        val extent = hi - lo
+        return extent > 1.0 && travel > 1.5 * extent
+    }
+
     /** Heading at time [t], interpolating along the short way round 0/360. Null outside the recorded range. */
     private fun headingAt(h: List<HeadingSample>, t: Double, hint: IntArray): Double? {
         if (h.isEmpty() || t < h.first().tSec || t > h.last().tSec) return null
@@ -77,18 +102,32 @@ object DfCapture {
         delayStepSec: Double = 0.01,
     ): DfResult? {
         if (levels.size < 10 || headings.size < 10) return null
+        // A sweep that only goes one way cannot tell a timing delay from a bearing error (delay x turn rate = angle),
+        // so the delay is only searched when the antenna reverses. Otherwise assume the small delay measured on the bench.
+        val reversing = reverses(headings)
+        val search = if (reversing) delayRange else ONE_WAY_DELAY
+        // Samples at the analyzer's noise floor are not the antenna pattern, just the floor, and would drag the fit:
+        // leave them out when enough real signal remains.
+        val sorted = levels.map { it.dbm }.sorted()
+        val floorDb = sorted[(sorted.size * 0.05).toInt()]
+        // Only treat the weakest readings as floor if they are really down at the analyzer's own floor (the tinySA
+        // reads about -115 dBm); a weak rear lobe at -80 dBm is antenna pattern and must stay in.
+        val atFloor = floorDb < ANALYZER_FLOOR_CEILING_DBM
+        val aboveFloor = levels.filter { it.dbm > floorDb + FLOOR_MARGIN_DB }
+        val useLevels = if (atFloor && aboveFloor.size >= levels.size * 0.3 && aboveFloor.size >= 30) aboveFloor else levels
+        val censored = levels.size - useLevels.size
         var best: Pair<Double, BearingFit>? = null
-        var d = delayRange.start
-        while (d <= delayRange.endInclusive + 1e-9) {
-            val s = pair(levels, headings, d, padDb)
+        var d = search.start
+        while (d <= search.endInclusive + 1e-9) {
+            val s = pair(useLevels, headings, d, padDb)
             val fit = SweepFitter.fit(s, pattern)
-            if (fit != null && s.size >= levels.size * 0.7 && (best == null || fit.rmsResidualDb < best.second.rmsResidualDb)) best = d to fit
+            if (fit != null && s.size >= useLevels.size * 0.7 && (best == null || fit.rmsResidualDb < best.second.rmsResidualDb)) best = d to fit
             d += delayStepSec
         }
         val (delay, fit) = best ?: return null
-        val atZero = SweepFitter.fit(pair(levels, headings, 0.0, padDb), pattern)?.rmsResidualDb ?: fit.rmsResidualDb
+        val atZero = SweepFitter.fit(pair(useLevels, headings, 0.0, padDb), pattern)?.rmsResidualDb ?: fit.rmsResidualDb
 
-        val used = pair(levels, headings, delay, padDb)
+        val used = pair(useLevels, headings, delay, padDb)
         val range = used.maxOf { it.levelDb } - used.minOf { it.levelDb }
         // Heading coverage: unwrap along time and take the extent.
         var u = headings.first().headingDeg
@@ -107,7 +146,9 @@ object DfCapture {
         val offsets = used.map { Angles.wrap180(it.headingDeg - fit.bearingDeg) }
         if (offsets.none { it > 15.0 } || offsets.none { it < -15.0 })
             w += "Swing did not pass through the source with at least 15 degrees each side: the bearing is less certain"
-        if (abs(delay - delayRange.start) < 1e-6 || abs(delay - delayRange.endInclusive) < 0.011)
+        if (censored > 0) w += "Left out %d of %d readings at the noise floor (floor %.0f dBm)".format(censored, levels.size, floorDb)
+        if (!reversing) w += "One-way sweep: the level delay cannot be measured, so %.2f s was assumed. Swing back and forth to measure it".format(delay)
+        else if (abs(delay - search.start) < 1e-6 || abs(delay - search.endInclusive) < 0.011)
             w += "Best delay is at the edge of the search range (%.2f s): the delay estimate is not trustworthy".format(delay)
         if (fit.rmsResidualDb > 4.0) w += "Fit is poor (%.1f dB rms): reflections, a wrong pattern width or a fluctuating signal".format(fit.rmsResidualDb)
 

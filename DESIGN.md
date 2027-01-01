@@ -3,7 +3,7 @@
 Working name: **yagi-df**. An Android app for locating RF noise sources (and transmitters) with a
 hand-held directional antenna and a tinySA spectrum analyzer.
 
-Status: brainstorming complete, nothing built yet. Facts marked **(verify)** come from memory or web
+Status: the core library, the tinySA driver and a single-station capture app work (see the README); station capture, triangulation and the map are still to come. The rest of this document is the original design and is not yet updated for what was learned while building. Facts marked **(verify)** come from memory or web
 summaries and must be checked against the tinySA docs / the user's own unit before we rely on them.
 
 ## 1. Goals

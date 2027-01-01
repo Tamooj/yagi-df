@@ -28,6 +28,7 @@ object Ui {
         for (side in listOf(left, right)) {
             row.addView(ScrollView(ctx).apply { addView(side) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
+        Settings.palette(ctx).apply(row)
         return row
     }
 }

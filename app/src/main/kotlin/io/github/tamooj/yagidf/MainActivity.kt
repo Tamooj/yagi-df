@@ -106,10 +106,6 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
             setOnClickListener { startActivity(Intent(this@MainActivity, SwingActivity::class.java)) }
         })
         root.addView(Button(this).apply {
-            text = "DF capture (swing + tinySA)"
-            setOnClickListener { startActivity(Intent(this@MainActivity, DfCaptureActivity::class.java)) }
-        })
-        root.addView(Button(this).apply {
             text = "tinySA link"
             setOnClickListener { startActivity(Intent(this@MainActivity, TinySaActivity::class.java)) }
         })

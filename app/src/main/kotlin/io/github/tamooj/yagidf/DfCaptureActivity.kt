@@ -1,7 +1,12 @@
 package io.github.tamooj.yagidf
 
+import android.Manifest
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.location.Location
+import android.location.LocationListener
 import android.hardware.GeomagneticField
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -13,10 +18,14 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -25,29 +34,37 @@ import yagidf.core.AntennaPattern
 import yagidf.core.DfCapture
 import yagidf.core.HeadingSample
 import yagidf.core.LevelBlock
+import yagidf.core.StepScan
+import yagidf.core.ToneRange
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import kotlin.math.atan2
+import kotlin.math.log10
 import kotlin.math.max
 
 /**
- * Direction-finding capture. Antenna on the tinySA, phone on the boom. Press Start, swing the Yagi across the
- * signal for the set time, and the app pairs the analyzer's levels with the compass heading, finds the timing
- * delay between them, and fits the bearing. Receive-only. Keep the RX pad in place while the radio is keyed.
+ * Direction-finding capture, in three tabs: Settings (set up once), Live (the plot, the numbers, Start/Stop) and Log.
+ * Antenna on the tinySA, phone on the boom. Press Start, swing the Yagi across the signal for the set time, and the
+ * app pairs the analyzer's levels with the compass heading, finds the timing delay between them, and fits the bearing.
+ * Receive-only. Keep the RX pad in place while the radio is keyed.
  */
 class DfCaptureActivity : Activity(), SensorEventListener {
-    private lateinit var live: TextView
     private lateinit var result: TextView
     private lateinit var freq: EditText
     private lateinit var seconds: EditText
     private lateinit var padField: EditText
     private lateinit var widthField: EditText
+    private lateinit var knownField: EditText
     private lateinit var startButton: Button
     private lateinit var mountButton: Button
     private lateinit var sm: SensorManager
+    private lateinit var lm: LocationManager
+    private lateinit var hostField: EditText
+    private lateinit var streamButton: Button
+    @Volatile private var haveFix = false
     private val ui = Handler(Looper.getMainLooper())
 
     private val rot = FloatArray(9)
@@ -56,23 +73,56 @@ class DfCaptureActivity : Activity(), SensorEventListener {
     @Volatile private var liveHeading = Double.NaN
     @Volatile private var rawHeading = Double.NaN      // phone heading before the boom offset
     @Volatile private var mountOffset = 0.0
-    private lateinit var knownField: EditText
     @Volatile private var lastLevel = Double.NaN
     @Volatile private var running = false
     @Volatile private var stopRequested = false
     @Volatile private var status = "idle"
+    @Volatile private var notice = ""
+    @Volatile private var captureStartNs = 0L
+    @Volatile private var captureSecs = 0
     private var worker: Thread? = null
 
     private val headings: MutableList<HeadingSample> = Collections.synchronizedList(ArrayList())
     private val levels: MutableList<LevelBlock> = Collections.synchronizedList(ArrayList())
 
+    private lateinit var pal: Palette
+    private lateinit var polar: PolarView
+    private lateinit var headingText: TextView
+    private lateinit var levelText: TextView
+    private lateinit var peakText: TextView
+    private lateinit var statusText: TextView
+    private val pages = ArrayList<View>()
+    private val tabButtons = ArrayList<Button>()
+    @Volatile private var tone: Tone? = null
+    @Volatile private var showTrue = true
+    @Volatile private var toneAuto = true
+    @Volatile private var peakHold = Double.NaN
+    private var toneRange = ToneRange()
+
+    private val rbwButtons = LinkedHashMap<Int, Button>()
+    @Volatile private var rbwKhz = 30
+
+    private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
+
     private val refresh = object : Runnable {
         override fun run() {
-            val h = if (liveHeading.isNaN()) "--" else "%.1f".format(Angles.wrap360(liveHeading + declination))
-            val l = if (lastLevel.isNaN()) "--" else "%.1f".format(lastLevel)
-            live.text = "HEADING %s deg true\nLEVEL %s dBm at analyzer\n%s\nblocks %d   headings %d\ntinySA %s\nboom offset %+.1f deg".format(
-                h, l, status, levels.size, headings.size, if (TinySaHub.connected) "connected" else "NOT connected", mountOffset)
-            ui.postDelayed(this, 150)
+            val shift = if (showTrue) declination else 0.0
+            val dh = if (liveHeading.isNaN()) Double.NaN else Angles.wrap360(liveHeading + shift)
+            polar.heading = dh
+            polar.invalidate()
+            headingText.text = if (dh.isNaN()) "---\u00B0" else "%03.0f\u00B0".format(dh)
+            levelText.text = if (lastLevel.isNaN()) "-- dBm" else "%.1f dBm".format(lastLevel)
+            peakText.text = if (peakHold.isNaN()) "" else "peak %.1f dBm".format(peakHold)
+            val pk = polar.peakIndex()
+            val sb = StringBuilder()
+            if (running) sb.append("CAPTURING %d / %d s".format(((SystemClock.elapsedRealtimeNanos() - captureStartNs) / 1_000_000_000L).coerceAtLeast(0), captureSecs))
+            else sb.append(status)
+            if (!TinySaHub.connected) sb.append("\ntinySA NOT connected (Settings tab)")
+            if (showTrue && !haveFix) sb.append("\nno GPS fix yet: true north may be off")
+            if (pk >= 0) sb.append("\npeak %d\u00B0 %s".format(((pk * 5 + 2) % 360), if (showTrue) "true" else "magnetic"))
+            if (notice.isNotEmpty()) sb.append("\n").append(notice)
+            statusText.text = sb.toString()
+            ui.postDelayed(this, 100)
         }
     }
 
@@ -80,47 +130,257 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         sm = getSystemService(SENSOR_SERVICE) as SensorManager
-        try {
-            val lm = getSystemService(LOCATION_SERVICE) as LocationManager
-            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let {
-                declination = GeomagneticField(it.latitude.toFloat(), it.longitude.toFloat(), it.altitude.toFloat(), System.currentTimeMillis()).declination.toDouble()
-            }
-        } catch (_: SecurityException) {}
+        lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+        }
+        // Development convenience: resume streaming if it was on when the app was last used.
+        if (DevStream.wantedOn(this) && DevStream.client == null) DevStream.start(this, DevStream.host(this), sm)
 
-        val root = Ui.column(this)
+        pal = Settings.palette(this)
         mountOffset = Mount.offsetDeg(this)
+        showTrue = Settings.showTrue(this)
+        toneAuto = Settings.toneAuto(this)
+        rbwKhz = Settings.text(this, "rbw", "30").toIntOrNull()?.takeIf { it in RBW_CHOICES } ?: 30
+        toneRange = ToneRange(
+            Settings.text(this, "toneFloor", "").toDoubleOrNull() ?: Double.NaN,
+            Settings.text(this, "toneTop", "").toDoubleOrNull() ?: Double.NaN)
+
+        result = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f }
+
+        // ---- Settings tab: capture setup on the left, app settings on the right ----
         fun field(hint: String, value: String, decimal: Boolean) = EditText(this).apply {
             this.hint = hint; setText(value); setSingleLine()
             inputType = InputType.TYPE_CLASS_NUMBER or (if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0)
         }
-        root.addView(TextView(this).apply { text = "DF capture"; textSize = 20f; setTypeface(null, Typeface.BOLD) })
-        root.addView(btn("Connect tinySA") { TinySaHub.connect(this@DfCaptureActivity, ::say) })
-        root.addView(btn("Prepare: input HIGH, attenuation 0") { prepare() })
-        freq = field("signal, MHz", "462.5875", true)
-        seconds = field("capture seconds", "20", false)
-        padField = field("RX pad, dB", "40", true)
-        widthField = field("assumed beamwidth (3 dB), degrees", "50", true)
-        for ((label, f) in listOf("Signal frequency, MHz" to freq, "Capture time, s" to seconds, "RX pad between antenna and tinySA, dB" to padField, "Assumed Yagi beamwidth (3 dB), deg" to widthField)) {
-            root.addView(TextView(this).apply { text = label; textSize = 11f })
-            root.addView(f)
+        val setup = Ui.column(this)
+        setup.addView(TextView(this).apply { text = "Capture setup"; textSize = 16f; setTypeface(null, Typeface.BOLD) })
+        setup.addView(btn("Connect tinySA") { TinySaHub.connect(this@DfCaptureActivity, ::say) })
+        setup.addView(btn("Prepare: input HIGH, attenuation 0") { prepare() })
+        freq = field("signal, MHz", Settings.text(this, "freq", "462.5875"), true)
+        seconds = field("capture seconds", Settings.text(this, "seconds", "60"), false)
+        padField = field("RX pad, dB", Settings.text(this, "pad", "0"), true)
+        widthField = field("assumed beamwidth (3 dB), degrees", Settings.text(this, "width", "65"), true)
+        for ((label, f) in listOf("Signal frequency, MHz" to freq, "Capture time, s" to seconds,
+            "RX pad between antenna and tinySA, dB (0 if the pad is on the radio)" to padField, "Assumed Yagi beamwidth (3 dB), deg" to widthField)) {
+            setup.addView(TextView(this).apply { text = label; textSize = 11f })
+            setup.addView(f)
         }
+        // Filter width: narrower rejects neighbouring signals and lowers the noise floor, but can miss a drifting carrier.
+        setup.addView(TextView(this).apply { text = "Filter width (RBW)"; textSize = 11f })
+        val rbwRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (k in RBW_CHOICES) {
+            val b = Button(this).apply { isAllCaps = false; text = "$k kHz"; setOnClickListener { setRbw(k) } }
+            rbwButtons[k] = b
+            rbwRow.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        setup.addView(rbwRow)
+        setup.addView(btn("Find signals near this frequency (\u00B11 MHz)") { findSignals() })
         mountButton = btn("") { useBack = !useBack; mountText() }
         mountText()
-        root.addView(mountButton)
-        startButton = btn("Start capture") { if (running) stopRequested = true else start() }
-        root.addView(startButton)
-
+        setup.addView(mountButton)
         // One-time alignment of the phone to the boom: point the boom at something whose magnetic bearing you know.
-        root.addView(TextView(this).apply { text = "Phone twist on the boom (one-time alignment)"; textSize = 11f })
+        setup.addView(TextView(this).apply { text = "Phone twist on the boom (one-time alignment)"; textSize = 11f })
         knownField = field("boom is pointing at (magnetic), degrees", "", true)
-        root.addView(knownField)
-        root.addView(btn("Set boom offset from that bearing") { calibrateOffset() })
-        root.addView(btn("Clear boom offset") { setOffset(0.0) })
+        setup.addView(knownField)
+        setup.addView(btn("Set boom offset from that bearing") { calibrateOffset() })
+        setup.addView(btn("Clear boom offset") { setOffset(0.0) })
 
-        live = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 13f }
-        result = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f }
-        val right = Ui.column(this).apply { addView(live); addView(result) }
-        setContentView(Ui.twoColumns(this, root, right))
+        val app = Ui.column(this)
+        addAppSettings(this, app) { applyLive() }
+        app.addView(TextView(this).apply {
+            textSize = 12f
+            text = "\nSound: a tone that rises with signal strength. In AUTO the lowest note sits a few dB above the noise floor and the highest is the strongest level heard so far. Silent until a signal stands clear of the noise."
+        })
+        // Tools: the former main menu.
+        app.addView(TextView(this).apply { text = "\nTools"; textSize = 16f; setTypeface(null, Typeface.BOLD) })
+        app.addView(TextView(this).apply { text = "Desktop IP for the dev stream (development only)"; textSize = 11f })
+        hostField = EditText(this).apply { hint = "PC address on your network"; setText(DevStream.host(this@DfCaptureActivity)); setSingleLine() }
+        app.addView(hostField)
+        streamButton = btn("") { toggleStream() }
+        streamLabel()
+        app.addView(streamButton)
+        app.addView(btn("Sensor check") { startActivity(Intent(this, MainActivity::class.java)) })
+        app.addView(btn("Swing recorder") { startActivity(Intent(this, SwingActivity::class.java)) })
+        app.addView(btn("tinySA link") { startActivity(Intent(this, TinySaActivity::class.java)) })
+        val settingsPage = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            for (side in listOf(setup, app)) addView(ScrollView(this@DfCaptureActivity).apply { addView(side) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        }
+
+        // ---- Live tab: the plot with the numbers in the corners, and Start/Stop ----
+        polar = PolarView(this, pal).apply { boomUp = Settings.boomUp(this@DfCaptureActivity) }
+        headingText = TextView(this).apply { typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 30f }
+        levelText = TextView(this).apply { typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 30f; gravity = Gravity.END }
+        peakText = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 14f; gravity = Gravity.END }
+        statusText = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; maxLines = 5; maxWidth = dp(260f) }
+        startButton = btn("Start capture") { if (running) stopRequested = true else start() }
+        val m = dp(10f)
+        val livePage = FrameLayout(this).apply {
+            addView(polar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(statusText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(m, m, m, m) })
+            addView(startButton, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(m, m, m, m) })
+            addView(headingText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(m, m, m, m) })
+            addView(LinearLayout(this@DfCaptureActivity).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.END
+                addView(levelText); addView(peakText)
+            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(m, m, m, m) })
+        }
+
+        // ---- Log tab ----
+        val logPage = ScrollView(this).apply { addView(Ui.column(this@DfCaptureActivity).apply { addView(result) }) }
+
+        pages += settingsPage; pages += livePage; pages += logPage
+        val tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((i, name) in listOf("Settings", "Live", "Log").withIndex()) {
+            val b = Button(this).apply { isAllCaps = false; text = name; setOnClickListener { selectTab(i) } }
+            tabButtons += b
+            tabBar.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        val content = FrameLayout(this)
+        for (p in pages) content.addView(p, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(tabBar)
+            addView(content, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            setOnApplyWindowInsetsListener { v, insets ->
+                val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+                insets
+            }
+        }
+        pal.apply(root)
+        setRbw(rbwKhz)
+        selectTab(1)
+        setContentView(root)
+        // Full screen: hide the status bar (time, battery). A swipe from the top edge shows it briefly.
+        window.insetsController?.let {
+            it.hide(WindowInsets.Type.systemBars())
+            it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    private fun selectTab(idx: Int) {
+        pages.forEachIndexed { i, p -> p.visibility = if (i == idx) View.VISIBLE else View.GONE }
+        tabButtons.forEachIndexed { i, b ->
+            b.setTypeface(null, if (i == idx) Typeface.BOLD else Typeface.NORMAL)
+            b.setTextColor(if (i == idx) pal.accent else pal.fg)
+        }
+    }
+
+    private fun streamLabel() { streamButton.text = if (DevStream.client != null) "Stop dev stream" else "Start dev stream" }
+
+    private fun toggleStream() {
+        if (DevStream.client != null) DevStream.stop(this) else DevStream.start(this, hostField.text.toString().trim(), sm)
+        streamLabel()
+    }
+
+    private val gpsListener = object : LocationListener {
+        override fun onLocationChanged(loc: Location) = setDeclinationFrom(loc)
+    }
+
+    private fun setDeclinationFrom(l: Location) {
+        declination = GeomagneticField(l.latitude.toFloat(), l.longitude.toFloat(), l.altitude.toFloat(), System.currentTimeMillis()).declination.toDouble()
+        haveFix = true
+    }
+
+    private fun startGps() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 5000L, 0f, gpsListener)
+            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { setDeclinationFrom(it) }
+        } catch (_: SecurityException) {}
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        startGps()
+    }
+
+    /** Re-read the app settings after one was changed on the Settings tab. */
+    private fun applyLive() {
+        val t = Settings.showTrue(this)
+        if (t != showTrue) { showTrue = t; polar.clear(); peakHold = Double.NaN }   // bins are in the old frame
+        polar.boomUp = Settings.boomUp(this)
+        toneAuto = Settings.toneAuto(this)
+        restartTone()
+        polar.invalidate()
+    }
+
+    private fun restartTone() {
+        tone?.stop(); tone = null
+        if (Settings.soundOn(this)) tone = Tone(Settings.volume(this)).also { it.start() }
+    }
+
+    private fun saveFields() {
+        Settings.setText(this, "freq", freq.text.toString().trim())
+        Settings.setText(this, "seconds", seconds.text.toString().trim())
+        Settings.setText(this, "pad", padField.text.toString().trim())
+        Settings.setText(this, "width", widthField.text.toString().trim())
+    }
+
+    private fun saveToneRange() {
+        if (!toneRange.floorDbm.isNaN()) Settings.setText(this, "toneFloor", "%.1f".format(Locale.US, toneRange.floorDbm))
+        if (!toneRange.topDbm.isNaN()) Settings.setText(this, "toneTop", "%.1f".format(Locale.US, toneRange.topDbm))
+    }
+
+    /** Interpolated boom heading (magnetic) at a time on the sensor clock, or null outside the record. */
+    private fun headingAtTime(t: Double): Double? = synchronized(headings) {
+        if (headings.size < 2 || t < headings.first().tSec || t > headings.last().tSec) return null
+        var lo = 0; var hi = headings.size - 1
+        while (hi - lo > 1) { val m = (lo + hi) ushr 1; if (headings[m].tSec <= t) lo = m else hi = m }
+        val a = headings[lo]; val b = headings[hi]
+        val f = if (b.tSec > a.tSec) (t - a.tSec) / (b.tSec - a.tSec) else 0.0
+        Angles.wrap360(a.headingDeg + f * Angles.wrap180(b.headingDeg - a.headingDeg))
+    }
+
+    /** A new live reading (dBm) while the scan is still running: feeds the number, the plot and the tone. */
+    private fun onLive(level: Double, tSec: Double) {
+        lastLevel = level
+        peakHold = if (peakHold.isNaN()) level else maxOf(peakHold, level)
+        toneRange.update(level, tSec)
+        tone?.fraction = if (toneAuto) toneRange.fraction(level) else ToneRange.fixedFraction(level)
+        // The batch was measured about 0.07 s before it arrived (half a batch plus the level delay).
+        val h = headingAtTime(tSec - 0.07) ?: liveHeading
+        if (!h.isNaN()) {
+            val shift = if (showTrue) declination else 0.0
+            val i = (Angles.wrap360(h + shift) / 5.0).toInt().coerceIn(0, POLAR_BINS - 1)
+            val old = polar.bins[i]
+            if (old.isNaN() || level > old) polar.bins[i] = level.toFloat()
+        }
+    }
+
+    private fun setRbw(k: Int) {
+        rbwKhz = k
+        Settings.setText(this, "rbw", k.toString())
+        for ((v, b) in rbwButtons) {
+            b.setTypeface(null, if (v == k) Typeface.BOLD else Typeface.NORMAL)
+            b.setTextColor(if (v == k) pal.accent else pal.fg)
+            b.text = if (v == k) "\u25CF $v kHz" else "$v kHz"
+        }
+    }
+
+    /** Sweep +-1 MHz around the frequency field and list the strongest carriers; the strongest goes into the field. */
+    private fun findSignals() {
+        val sh = TinySaHub.shell ?: run { say("Not connected. Tap Connect tinySA first."); return }
+        val mhz = freq.text.toString().toDoubleOrNull() ?: run { say("Enter a frequency first."); return }
+        if (running) { say("Stop the capture first."); return }
+        Thread {
+            try {
+                val hz = Math.round(mhz * 1e6)
+                setupAnalyzer(sh, hz, 10)
+                val scan = sh.scanRaw(hz - 1_000_000, hz + 1_000_000, 400, 1, timeoutMs = 60_000)
+                val peaks = yagidf.core.PeakFinder.find(scan.dbm, (hz - 1_000_000).toDouble(), (hz + 1_000_000).toDouble())
+                if (peaks.isEmpty()) { say("No carriers found within 1 MHz (nothing 6 dB above the floor)."); return@Thread }
+                say("Carriers near %.4f MHz (10 kHz filter):".format(mhz))
+                peaks.forEachIndexed { i, p -> say("  %d: %.4f MHz  %.1f dBm  (%.0f dB above floor)".format(i + 1, p.freqHz / 1e6, p.levelDbm, p.aboveFloorDb)) }
+                val top = peaks.first()
+                if (top.aboveFloorDb >= 10.0) {
+                    runOnUiThread { freq.setText("%.4f".format(top.freqHz / 1e6)) }
+                    say("Frequency set to the strongest: %.4f MHz. Retype it to use another.".format(top.freqHz / 1e6))
+                }
+            } catch (e: Exception) { say("Find signals failed: ${e.message}") }
+        }.start()
     }
 
     private fun setOffset(deg: Double) {
@@ -143,7 +403,9 @@ class DfCaptureActivity : Activity(), SensorEventListener {
 
     private fun mountText() { mountButton.text = if (useBack) "Boom = BACK of phone (upright on handle)  [tap to change]" else "Boom = TOP edge of phone (flat)  [tap to change]" }
 
+    /** Log a line (Log tab and dev stream); the latest also shows on the Live tab. */
     private fun say(s: String) {
+        notice = s.lineSequence().first().take(90)
         runOnUiThread { result.text = (result.text.toString() + "\n" + s).trim() }
         DevStream.client?.event("df_log", mapOf("msg" to s))
     }
@@ -151,14 +413,20 @@ class DfCaptureActivity : Activity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { sm.registerListener(this, it, 10_000) }
+        restartTone()
+        startGps()
+        streamLabel()
         ui.post(refresh)
     }
 
     override fun onPause() {
         super.onPause()
+        lm.removeUpdates(gpsListener)
+        tone?.stop(); tone = null
         ui.removeCallbacks(refresh)
         sm.unregisterListener(this)
         stopRequested = true
+        saveFields(); saveToneRange()
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -173,47 +441,78 @@ class DfCaptureActivity : Activity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
+    /**
+     * Put the analyzer in a known state for this measurement. None of this is saved in the analyzer.
+     * The sweep is narrowed around the signal so the carrier is also visible on the tinySA's own screen.
+     */
+    private fun setupAnalyzer(sh: yagidf.core.TinySaShell, hz: Long, rbw: Int = rbwKhz) {
+        sh.cmd("mode high input")
+        sh.cmd("attenuate 0")
+        sh.cmd("rbw $rbw")
+        sh.cmd("sweep ${hz - 1_000_000} ${hz + 1_000_000} 290")
+        say("tinySA set: input HIGH, attenuation %s dB, RBW %s, screen sweep %.3f-%.3f MHz".format(
+            sh.cmd("attenuate").lastOrNull()?.trim() ?: "?", sh.cmd("rbw").lastOrNull()?.trim() ?: "?",
+            (hz - 1_000_000) / 1e6, (hz + 1_000_000) / 1e6))
+    }
+
     private fun prepare() {
         val sh = TinySaHub.shell ?: run { say("Not connected. Tap Connect tinySA first."); return }
+        val mhz = freq.text.toString().toDoubleOrNull() ?: run { say("Enter the signal frequency first."); return }
         Thread {
             try {
-                sh.cmd("mode high input")
-                sh.cmd("attenuate 0")
-                say("tinySA: input HIGH (240-960 MHz), internal attenuation 0 dB. Not saved; power-cycle to undo.")
+                setupAnalyzer(sh, Math.round(mhz * 1e6))
+                say("Look at the tinySA screen: keyed radio should show a spike at %.4f MHz. Not saved; power-cycle to undo.".format(mhz))
             } catch (e: Exception) { say("Prepare failed: ${e.message}") }
         }.start()
     }
 
     private fun start() {
-        val sh = TinySaHub.shell ?: run { say("Not connected. Tap Connect tinySA first."); return }
+        val sh = TinySaHub.shell ?: run { say("Not connected. Open the Settings tab and tap Connect tinySA."); return }
         val mhz = freq.text.toString().toDoubleOrNull()
         val secs = seconds.text.toString().toIntOrNull()
         val pad = padField.text.toString().toDoubleOrNull()
         val width = widthField.text.toString().toDoubleOrNull()
-        if (mhz == null || secs == null || secs < 5 || secs > 120 || pad == null || width == null || width < 10) {
-            say("Check the fields: frequency in MHz, 5 to 120 seconds, pad in dB, beamwidth of at least 10 degrees."); return
+        if (mhz == null || secs == null || secs < 5 || secs > 300 || pad == null || width == null || width < 10) {
+            say("Check the Settings tab: frequency in MHz, 5 to 300 seconds, pad in dB, beamwidth of at least 10 degrees."); return
         }
         if (mhz < 240.0 || mhz > 960.0) say("Note: ${mhz} MHz is outside the HIGH input range (240-960 MHz); use the low input for that.")
-        if (pad < 20.0) { say("Refusing to capture with less than 20 dB of pad: a keyed radio nearby can damage the tinySA input."); return }
+        if (pad < 20.0) say("Note: no RX pad entered. If the radio is close, keep a pad in line: the capture stops by itself above $INPUT_LIMIT_DBM dBm at the analyzer.")
+        saveFields()
 
         headings.clear(); levels.clear(); lastLevel = Double.NaN
+        polar.clear(); peakHold = Double.NaN
+        toneRange.restart()
         result.text = ""
+        notice = ""
         stopRequested = false
         running = true
+        captureSecs = secs
+        captureStartNs = SystemClock.elapsedRealtimeNanos()
         startButton.text = "Stop capture"
         status = "CAPTURING"
         val hz = Math.round(mhz * 1e6)
-        DevStream.client?.event("df_start", mapOf("mhz" to mhz, "seconds" to secs, "padDb" to pad, "beamwidth" to width,
+        DevStream.client?.event("df_start", mapOf("mhz" to mhz, "seconds" to secs, "padDb" to pad, "beamwidth" to width, "rbwKhz" to rbwKhz,
             "declination" to declination, "mount" to if (useBack) "back" else "top", "boomOffset" to mountOffset))
         worker = Thread {
             val endNs = SystemClock.elapsedRealtimeNanos() + secs * 1_000_000_000L
             try {
+                // Every capture starts from a known analyzer state: the auto attenuator otherwise adds 30 dB or more
+                // and buries a weak carrier under a raised floor.
+                setupAnalyzer(sh, hz)
                 while (!stopRequested && SystemClock.elapsedRealtimeNanos() < endNs) {
-                    val scan = sh.scanRaw(hz, hz, CHUNK_POINTS, 1, timeoutMs = 20_000)
+                    val scan = sh.scanRaw(hz, hz, CHUNK_POINTS, 1, timeoutMs = 20_000, progressEvery = PROGRESS_POINTS) { dbm, from, to, t ->
+                        var mw = 0.0
+                        for (i in from until to) mw += Math.pow(10.0, dbm[i] / 10.0)
+                        onLive(10.0 * log10(mw / (to - from)), t)
+                    }
                     val block = max(1, (scan.pointsPerSec / BLOCK_RATE_HZ).toInt())
                     val b = DfCapture.blockAverage(scan, block)
                     levels += b
-                    if (b.isNotEmpty()) lastLevel = b.last().dbm
+                    val hot = b.maxOfOrNull { it.dbm }
+                    if (hot != null && hot > INPUT_LIMIT_DBM) {
+                        stopRequested = true
+                        say("STOPPED: %.1f dBm at the analyzer is too close to its +10 dBm limit. Add a pad or move the radio away.".format(hot))
+                    }
                     DevStream.client?.event("df_levels", mapOf("t0" to b.firstOrNull()?.tSec, "rate" to scan.pointsPerSec,
                         "tCmd" to scan.tCommandSec, "tFirst" to scan.tFirstSec, "dbm" to b.map { Math.round(it.dbm * 100) / 100.0 }))
                 }
@@ -221,31 +520,48 @@ class DfCaptureActivity : Activity(), SensorEventListener {
                 say("Capture failed: ${e.message}")
             }
             running = false
+            tone?.fraction = Double.NaN
             finish(pad, width)
         }.also { it.start() }
     }
 
     private fun finish(pad: Double, width: Double) {
         status = "analysing"
+        saveToneRange()
         val hs = synchronized(headings) { ArrayList(headings) }
         val ls = synchronized(levels) { ArrayList(levels) }
         val sb = StringBuilder()
         val pattern = AntennaPattern.gaussian(width, 20.0)
         val r = DfCapture.solve(ls, hs, pattern, pad)
-        if (r == null) sb.appendLine("Not enough data to fit (${ls.size} level blocks, ${hs.size} headings).")
-        else {
+        if (r == null) {
+            sb.appendLine("Not enough data to fit (${ls.size} level blocks, ${hs.size} headings).")
+            notice = "Not enough data to fit. See Log."
+        } else {
             val magnetic = r.fit.bearingDeg
             sb.appendLine("BEARING  %.1f deg magnetic = %.1f deg true (+/- %.1f, optimistic)".format(magnetic, Angles.wrap360(magnetic + declination), r.fit.sigmaDeg))
             sb.appendLine("peak level at the antenna (pad added back) %.1f dBm".format(r.peakEffectiveDbm))
             sb.appendLine("signal range over the swing %.1f dB, swept %.0f deg, %d level blocks".format(r.dynamicRangeDb, r.headingCoverageDeg, r.blocks))
             sb.appendLine("level delay vs compass %+.0f ms (fit %.2f dB rms, %.2f dB rms with no delay)".format(r.levelDelaySec * 1000, r.fit.rmsResidualDb, r.rmsAtZeroDelayDb))
             for (w in r.warnings) sb.appendLine("! $w")
+            notice = "FIT: %.0f\u00B0 magnetic, %.0f\u00B0 true%s. Details in Log.".format(magnetic, Angles.wrap360(magnetic + declination), if (r.warnings.isNotEmpty()) " (warnings)" else "")
             DevStream.client?.event("df_result", mapOf("bearingMag" to magnetic, "sigma" to r.fit.sigmaDeg, "delaySec" to r.levelDelaySec,
                 "rms" to r.fit.rmsResidualDb, "rmsZeroDelay" to r.rmsAtZeroDelayDb, "peakDbm" to r.peakEffectiveDbm,
                 "rangeDb" to r.dynamicRangeDb, "coverage" to r.headingCoverageDeg, "warnings" to r.warnings))
         }
+        // Step-and-stare: steady holds, each with its average level.
+        val steps = StepScan.extract(ls, hs)
+        if (steps.size >= 4) {
+            sb.appendLine()
+            sb.appendLine("STEP HOLDS: ${steps.size}  (heading mag, level dBm, sd dB)")
+            val peak = steps.maxOf { it.levelDb }
+            for (s in steps) sb.appendLine("%5.1f  %6.1f  %4.1f  %+5.1f rel".format(s.headingDeg, s.levelDb, s.levelSdDb, s.levelDb - peak))
+            DevStream.client?.event("df_steps", mapOf("steps" to steps.map {
+                mapOf("h" to it.headingDeg, "dbm" to it.levelDb, "sd" to it.levelSdDb, "hsd" to it.headingSdDeg, "n" to it.blocks)
+            }))
+        }
         sb.appendLine("saved: " + saveCsv(hs, ls))
-        DevStream.client?.let { c -> hs.forEachIndexed { i, h -> if (i % 2 == 0) c.event("df_heading", mapOf("tSec" to h.tSec, "h" to h.headingDeg)) } }
+        // Headings at 10 per second only: the full 100 per second is in the saved CSV and would overflow the stream.
+        DevStream.client?.let { c -> hs.forEachIndexed { i, h -> if (i % 10 == 0) c.event("df_heading", mapOf("tSec" to h.tSec, "h" to h.headingDeg)) } }
         status = "idle"
         runOnUiThread { result.text = (result.text.toString() + "\n" + sb).trim(); startButton.text = "Start capture" }
     }
@@ -261,6 +577,11 @@ class DfCaptureActivity : Activity(), SensorEventListener {
     companion object {
         /** Points per scanraw command: below the 30,000 already proven on the bench. */
         const val CHUNK_POINTS = 20_000
+        /** New points between live updates: about 0.1 s at the analyzer's usual rate. */
+        const val PROGRESS_POINTS = 2_000
+        val RBW_CHOICES = listOf(10, 30, 100)
+        /** The tinySA input tolerates +10 dBm; stop well below that. */
+        const val INPUT_LIMIT_DBM = -5.0
         /** Level blocks per second after averaging (matches the compass rate). */
         const val BLOCK_RATE_HZ = 100.0
     }

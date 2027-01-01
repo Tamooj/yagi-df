@@ -147,7 +147,8 @@ calibrated band, and the app should say so.
 
 Researched (wiki plus firmware source); details and the verification list are in
 [docs/TINYSA-INTERFACE.md](docs/TINYSA-INTERFACE.md). Verdict: feasible on the basic model. The real
-sweep sample rate is the one number still to be measured on the unit. The bullets below are the older
+sweep sample rate has since been measured on the unit: about 16,000 samples/s in zero-span from a
+single long `scanraw`, with ~0.2 s start-up, streamed progressively (see the file). The bullets below are the older
 pre-research notes; where they disagree with that file, the file wins.
 
 - Serial-over-USB (CDC), text command shell. Android host mode plus a USB-serial library. OTG cable.
@@ -174,7 +175,7 @@ pre-research notes; where they disagree with that file, the file wins.
 |------|------------|
 | Phone compass corrupted by boom/electronics | Gyro-relative sweeps; manual override; larger sigma |
 | Reflections give false bearings | Robust fitting, multi-station consensus, signal-term sanity check |
-| tinySA sweep too slow for a swing | Zero-span, narrow scan, sweep-speed coaching, latency fit |
+| tinySA sweep too slow for a swing | Measured ~16 kS/s in zero-span, so not a risk; keep the latency fit and averaging |
 | Source/pattern drift between passes | Bracketed reference, repeatability score |
 | Body/ground affect the pattern | Calibrate the way you hold it; tripod; repeat passes |
 | USB host reliability on Android | Reconnect handling, early hardware test |
@@ -184,7 +185,8 @@ pre-research notes; where they disagree with that file, the file wins.
 Order matters; each step has a "done when".
 
 **Phase 0 — Prep (before code)**
-- [ ] Read the tinySA USB command docs; capture `help` / `version` from the user's own unit.
+- [x] Read the tinySA USB command docs; capture `help` / `version` from the user's own unit.
+      (Done 2027-01-01; timing measured too, see docs/TINYSA-INTERFACE.md.)
       *Done when:* command table for the user's model is written down.
 - [ ] Skim the Hackaday tinySA-on-Android project and SDR Direction Finder UX for ideas.
 

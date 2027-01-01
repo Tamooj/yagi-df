@@ -1,4 +1,4 @@
-# tinySA (basic) serial interface — research notes
+﻿# tinySA (basic) serial interface — research notes
 
 Target unit: basic tinySA, STM32F072 / Cortex-M0, firmware `tinySA_v1.4-175-g1419a93` (built Jul 2 2024),
 read from the device's own version screen. Case marking: +10 dBm RF, 10 VDC max.
@@ -109,13 +109,43 @@ not reach `stop` (unlike `scan`, which uses `points − 1` steps).
   (runs of ~20–100). That may mean the trace is slowly updated, partly averaged, or read mid-sweep. It
   matters for using `data` as a time series; the `scanraw` timing test should show whether it is real.
 
+## Timing and streaming results (2027-01-01)
+
+Setup: short antenna on the **high input**, zero-span at 433.9 MHz, no strong signal present (noise floor
+only). Scripts: `tools/tinysa_timing.py`, `tinysa_scaling.py`, `tinysa_longscan.py`, `tinysa_progressive.py`.
+
+- **Start-up latency:** every `scanraw` has a fixed ~0.23 s overhead before the first point (about 0.13 s
+  with option 1, unbuffered). Short captures (10 to 1000 points) take 0.23 to 0.29 s regardless of count.
+- **Sample period:** ~62 µs, about **16,000 samples/s** in zero-span, independent of RBW (3 to 300 kHz).
+  30,000 points took ~2.1 s.
+- **Long captures stream progressively** (steady ~15,000 points/s, both option 0 and 1), so the app can
+  parse incrementally and update live feedback (audio tone) from running averages (e.g. 300 to 700
+  samples per update). Option 1 is preferred: it starts ~0.1 s sooner.
+- **Option 2 (continuous) does not repeat frames on this firmware:** it sends one frame and waits; any byte
+  from the PC returns the prompt. Not needed; do not rely on it.
+- **Capture plan:** one `scanraw f f N 1` per swing, with N about 16,000 times the swing length in seconds
+  (a 20 s swing is ~320,000 points, ~1 MB). N above 30,000 is not yet tested.
+- **Quantization and repeated values:** readings move in ~0.5 to 1 dB steps, and at narrow RBW consecutive
+  samples (62 µs apart) are far closer together than the filter settling time (~330 µs at 3 kHz), so long
+  identical runs are expected. Averaging many samples reduces quantization, not correlated noise. The
+  earlier "stale data" worry is most likely explained by this, not by a fault.
+- **Noise floor** (high input, 433.9 MHz): -105.6 dBm at 3 kHz RBW, -103.5 at 10 kHz, -98 at 30 kHz,
+  -93 at 100 kHz, -89 at 300 kHz.
+- **`scanraw` vs `data 2`** agree at the floor (+0.3 dB mean difference), but that is noise-limited and
+  does not verify scaling on a real signal.
+- **Wide `scan` is slow:** 290 points over 240 to 960 MHz took 51.5 s (auto RBW). Nothing above about
+  -100 dBm was seen in that band with the short antenna. Use narrow spans for anything interactive.
+- Lesson: restoring RBW with `rbw auto` is **not** a faithful restore. In zero-span the unit had been at a
+  fixed 32 kHz and `auto` picked 621 kHz. The scripts now read the original RBW first and put back that
+  exact value (the unit was corrected by hand after the first runs). Always snapshot before changing.
+
 ## Still unverified / to measure on the unit
 
-1. `help` output on the real firmware (compare to the table above).
-2. Points per second of `scanraw f f N 3` at RBW 3, 10, 30, 100 kHz, in both inputs.
-3. Whether `start = stop` works and yields a flat time series; timing jitter and read latency.
-4. Level reproducibility on a steady source, and any step when `attenuate` changes.
-5. Exact scaling check: compare `scanraw` dBm to the screen marker on a known signal.
-6. `scan` text output when the mask is 2 (is the level in dBm or ×10?). The source comment says "raw
-   data is in logmag*10 format", the code returns the value unchanged; resolve on the device.
-7. Behaviour of continuous `scanraw` and how to stop it cleanly (`abort on`, or any byte from the PC).
+1. **Absolute level scaling on a real signal** (compare `scanraw` with the on-screen marker or a known source).
+2. **Time alignment:** delay from the command (or first `{`) to the first sample, and whether samples are
+   evenly spaced, relative to the phone's gyro clock. Use a keyed Baofeng burst, or the left-right lag fit.
+3. **Very large captures** (320,000 points and up): limits, USB stability, how to abort.
+4. **Low input** behaviour (only the high input was tested), and out-of-band pickup on the high input.
+5. **Level repeatability** on a steady source, and any step when `attenuate` changes or is on `auto`.
+6. **Android USB host:** same commands over OTG (throughput is trivial, ~50 kB/s).
+7. `help` difference: the unit lacks `waitscan`; the source/wiki may describe behaviour newer than this firmware.

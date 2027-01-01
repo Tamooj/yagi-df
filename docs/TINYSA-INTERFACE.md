@@ -91,7 +91,25 @@ not reach `stop` (unlike `scan`, which uses `points − 1` steps).
 - **Cleanup.** `scan` leaves the device sweep paused; the driver should `resume` on disconnect.
 - **Single-owner serial port.** Close PC tools (tinySA-App, tinysa-saver) before connecting.
 
-## Unverified / to measure on the unit
+## Verified on the unit (2027-01-01, `tools/tinysa_probe.py`)
+
+- Windows sees it as **COM3**, USB `VID_0483&PID_5740` (CDC serial, no driver needed). Works at 115200 (baud is ignored by CDC).
+- `version` → `tinySA_v1.4-175-g1419a93`, identical to the on-screen version. `info` shows **build time
+  Jul 2 2024 14:37:20** (the photo was misread as 19:37:20), board `tinySA v0.3`, STM32F072xB / Cortex-M0.
+- Shell behaves as the source said: device echoes the command, replies end `\r\n`, prompt `ch> `,
+  a bare `\r` wakes it. Commands answer in 0–30 ms over USB; `data 2` (290 values) took 0.03 s.
+- `help` lists exactly the basic-model commands in the table above. It does **not** list `waitscan`
+  (wiki/`main` only), confirming the repo's `main` is newer than this firmware. Present on the unit
+  but not in my table: `zero`, `test`, `status`, `actual_freq`, `usart`, `usart_cfg`, `line`.
+- Power-on state found: `sweep` → `350000000 350000000 290` (**zero-span at 350 MHz, 290 points**),
+  running (`status` → `Resumed`), `attenuate` reports 0.
+- **`data 2` returns dBm floats directly** (e.g. `-9.906250e+01`), so no scaling is needed for `data`.
+  Noise floor at 350 MHz with this setup: about -97 to -100 dBm. Values change in steps of about 0.5–1 dB.
+- **Oddity to investigate:** the 290 zero-span values came back in long runs of identical numbers
+  (runs of ~20–100). That may mean the trace is slowly updated, partly averaged, or read mid-sweep. It
+  matters for using `data` as a time series; the `scanraw` timing test should show whether it is real.
+
+## Still unverified / to measure on the unit
 
 1. `help` output on the real firmware (compare to the table above).
 2. Points per second of `scanraw f f N 3` at RBW 3, 10, 30, 100 kHz, in both inputs.

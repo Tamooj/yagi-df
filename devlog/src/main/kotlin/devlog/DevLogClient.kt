@@ -49,7 +49,8 @@ class DevLogClient(
         val m = LinkedHashMap<String, Any?>()
         m["t"] = clock()
         m["type"] = type
-        m.putAll(fields)
+        // The envelope keys are reserved: a field with the same name is kept under "_name" rather than lost.
+        for ((k, v) in fields) m[if (k == "t" || k == "type") "_$k" else k] = v
         enqueue(Json.write(m, indent = false))
     }
 

@@ -37,6 +37,20 @@ class DevLogClientTest {
         }
     }
 
+    @Test fun reservedFieldNamesDoNotClobberTheEnvelope() {
+        ServerSocket(0).use { server ->
+            DevLogClient("127.0.0.1", server.localPort, "reserved").use { c ->
+                c.event("sensor_info", mapOf("type" to 4, "t" to 7, "name" to "gyro"))
+                val objs = readLines(server, 2).map { Json.parse(it) as Map<*, *> }
+                val m = objs[1]
+                assertEquals("sensor_info", m["type"])
+                assertEquals(4.0, m["_type"])
+                assertEquals(7.0, m["_t"])
+                assertEquals("gyro", m["name"])
+            }
+        }
+    }
+
     @Test fun neverBlocksWhenNobodyIsListeningAndDropsOldest() {
         val free = ServerSocket(0).use { it.localPort }              // a port with nothing on it
         DevLogClient("127.0.0.1", free, "offline", maxQueue = 50, reconnectMs = 50).use { c ->

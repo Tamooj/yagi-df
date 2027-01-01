@@ -1,7 +1,7 @@
 // DEVELOPMENT ONLY: streams readings and log lines from the app to a listener on the desktop (see README.md).
 // Self-contained so it can be dropped from release builds, or moved to its own repository, without touching core.
 plugins {
-    kotlin("jvm") version "2.2.20"
+    alias(libs.plugins.kotlin.jvm)
 }
 
 repositories {

@@ -237,7 +237,14 @@ Order matters; each step has a "done when".
       receive time for clock-skew); client `devlog/.../DevLogClient.kt` (`java.net` only, never blocks, bounded
       queue, reconnects). 5 listener tests + 4 client tests; verified end to end on loopback. Still to do: wire it
       into the Android debug build (INTERNET permission, debug-only dependency).
-- [ ] Project, GPS station capture, rotation-vector heading + declination, gyro-relative sweep capture.
+- [x] Android project (`app/`, AGP 9.4.1, minSdk 30) with a **sensor check** screen: GPS, rotation-vector heading
+      (top edge and back of the phone, magnetic plus declination), game rotation vector, gyro, measured rates,
+      and the dev stream. Installed and verified on a Galaxy S25+ (Android 17). Measured on the phone:
+      compass, game-rotation and gyro each deliver about 47 updates/s at SENSOR_DELAY_GAME (hardware allows
+      200/s); GPS about 1 fix/s, +/-11 to 14 m indoors; compass accuracy flag at its best; delivery to the PC
+      15 to 40 ms; the phone clock is steady to within a few ms but 1.41 s behind the PC (irrelevant for
+      phone-only timing, relevant when correlating logs). Upright on the handle tracked slightly better than flat.
+- [ ] GPS station capture, declination applied to bearings, gyro-relative sweep capture.
 - [ ] Station list, local north-up plot with wedges and heat map, manual dB entry.
 - [ ] Session storage with raw samples, CSV/GPX/KML export.
       *Done when:* a full session can be run with typed-in readings and produces a fix on the phone.

@@ -1,7 +1,7 @@
 // Pure Kotlin/JVM module: geometry, antenna patterns, sweep fitting, likelihood locator, simulator.
 // No Android dependencies, so everything here is unit-tested on the PC.
 plugins {
-    kotlin("jvm") version "2.2.20"
+    alias(libs.plugins.kotlin.jvm)
 }
 
 repositories {

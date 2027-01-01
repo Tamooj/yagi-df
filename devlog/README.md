@@ -31,6 +31,18 @@ so clock offset is about `rx - t` (including network delay). The client sends a 
 Limits: plain TCP with no acknowledgements, so the one message written at the instant a link drops can be lost;
 everything queued afterwards is delivered when the client reconnects. The queue holds 5000 messages, then drops the oldest.
 
+## Building and installing the app without the cable
+```
+gradlew :app:assembleDebug
+adb tcpip 5555                    # once, with the USB cable plugged in; lasts until the phone reboots
+adb connect <phone IP>:5555       # then unplug; the tinySA can have the cable
+adb -s <phone IP>:5555 push app\build\outputs\apk\debug\app-debug.apk /data/local/tmp/app.apk
+adb -s <phone IP>:5555 shell pm install -r /data/local/tmp/app.apk
+adb -s <phone IP>:5555 shell rm /data/local/tmp/app.apk
+```
+Use push plus `pm install`, not plain `adb install`: on this Samsung the streamed install dropped the connection.
+The phone's IP can change (DHCP); reserve one in the router. On Samsung, keep Auto Blocker off for installs.
+
 ## Try it on the PC alone
 ```
 python devlog/listener/devlog_listener.py --host 127.0.0.1

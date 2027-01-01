@@ -1,0 +1,243 @@
+# Yagi DF — Design Notes
+
+Working name: **yagi-df**. An Android app for locating RF noise sources (and transmitters) with a
+hand-held directional antenna and a tinySA spectrum analyzer.
+
+Status: brainstorming complete, nothing built yet. Facts marked **(verify)** come from memory or web
+summaries and must be checked against the tinySA docs / the user's own unit before we rely on them.
+
+## 1. Goals
+
+- Take a series of bearings + signal strengths from several GPS positions and estimate where the
+  source is, **with an honest uncertainty region** (not just a point).
+- Cheap, simple, field-friendly. Target user: any ham with a tinySA and a home-built Yagi.
+- Works with *any* directional antenna that has more than a couple of dB of gain, provided it has been
+  **characterized** (a stored pattern profile).
+- Relative measurements only. This is a direction finder, not a field-strength meter.
+
+## 2. Non-goals
+
+- No SDR support in this project. A separate SDR-based system may follow; it is not a parallel
+  development path here. (We only keep the signal-source boundary clean — see section 5.)
+- No transmit features. The app only receives.
+- No absolute gain / EIRP measurement, no regulatory-grade measurement.
+- No Doppler / phase / multi-channel DF.
+
+## 3. Core concepts
+
+| Term | Meaning |
+|------|---------|
+| **Station** | One position (GPS fix + accuracy) where readings are taken. |
+| **Sweep** | At a station, rotate the antenna through an arc/circle while logging (relative angle, dB). |
+| **Reading** | One timestamped (angle, frequency, dBm) sample inside a sweep. |
+| **Profile** | Stored measured pattern of one antenna: relative dB vs. angle, per plane, per band. |
+| **Reference antenna** | Any consistent antenna used for relative gain; profiles record which one. |
+| **Fix** | Estimated source location + uncertainty region from all stations. |
+
+## 4. Estimation approach
+
+Likelihood grid, not hard geometry. Work in a local metric frame (east/north metres around the first
+station; flat-earth is fine at these ranges). For each candidate cell, sum log-likelihoods:
+
+1. **Bearing term** — per station, the bearing is found by sliding the stored antenna pattern over the
+   sweep's (angle, dB) samples (maximum-likelihood fit). Fit quality (curvature) gives the bearing sigma.
+   Before a profile exists, fall back to a Gaussian lobe with sigma ≈ beamwidth / 2.35.
+2. **Signal term (weak)** — relative readings between stations constrain distance:
+   `d1/d2 = 10^((S2 − S1) / (10 n))`, n = path-loss exponent (2–4). Wide sigma (~6–8 dB) for shadowing
+   and multipath. With 3+ stations, source power and n can be fitted. Cap max range.
+3. **Robustness** — down-weight outlier bearings (reflections) using a robust loss or RANSAC; flag
+   stations that disagree. Warn on poor geometry (near-collinear stations, near-parallel bearings).
+4. **Output** — heat map, best point, 90% region (the "lozenge"), plus a plain least-squares
+   intersection with error ellipse as a cheap sanity check.
+
+Notes:
+- Front/back ambiguity (180°) is resolved from the pattern's back lobe if the profile has it, else by
+  the user's confirmation or the signal term.
+- Use gyro-integrated rotation for relative angle during a sweep (stable over seconds); anchor to the
+  compass only for absolute heading, with magnetic declination applied. Compass quality near a metal
+  boom is poor, so heading from the compass should carry a large sigma unless the user overrides it.
+
+## 5. Architecture
+
+```
+app/        Compose UI, permissions, USB, sensors, storage
+core/       pure Kotlin, no Android deps: geometry, pattern model, likelihood grid,
+            sweep fitting, profile fitting, simulator           <- unit tested on the PC
+driver/     SignalSource implementations
+```
+
+`SignalSource` is the one seam. Every source emits the same sample:
+
+```
+Sample(timestampNanos, frequencyHz, levelDbm, sourceId, quality)
+```
+
+Implementations: `Simulated` (tests), `Manual` (typed-in dB), `TinySaSerial` (real).
+
+**SDR compatibility note:** nothing SDR-specific is planned. Because the core consumes only timestamped
+`Sample`s and per-source lag is a fitted parameter, a later driver (RTL-SDR via OTG) would not require
+core changes. If an SDR variant is built, it is a separate app/system that reuses `core/`, not a second
+path inside this one. Never add code now for a receiver we are not building.
+
+## 6. Antenna profile and calibration
+
+Calibration flow (test source: handheld on a tripod, upright, with the dual-band vertical, ~100 m,
+clear line of sight, source elevated):
+
+0. **Test setup step** — the app asks for the full signal chain and stores it with the profile:
+   source radio + power setting, source antenna, distance and height; cable loss; any **inline
+   attenuator** (e.g. the user's 40 dB pad: value, measured vs nominal, and whether it is on the
+   receive side or the transmit side); tinySA attenuation (auto/manual) and input port (low/high).
+   From this the app predicts the level at the analyzer input and checks headroom at both ends:
+   peak well under the input limit (case marking says +10 dBm on the user's unit), and the weakest
+   part of the sweep (back lobe, 20 dB+ below peak) comfortably above the noise floor. It recommends
+   adding or removing attenuation. A fixed attenuator does not change the normalized pattern, so it
+   is recorded, not compensated, provided readings stay in the analyzer's linear range.
+   Safety: a pad on the transmit side must be rated for the radio's full power; warn the user.
+   **Pad placement (feature requirement).** Inline pads (e.g. the user's 40 dB) can go in either or
+   both places, in calibration; in the field only the receive side is possible:
+   - **RX side (recommended)** — between the DF antenna and the tinySA. Allowed in calibration and in
+     field sessions. Its purpose is to protect the analyzer's input (+10 dBm limit on the basic model),
+     so this is the placement the docs and defaults steer people toward.
+   - **TX side (permitted, discouraged)** — between the test radio and its antenna. Calibration only
+     (the field source is an unknown noise source). Usable together with an RX pad, or instead of one.
+     Kept because real setups differ and it can be the most convenient place (e.g. a quick-connect
+     reference dipole on the radio's BNC). The app allows it without blocking or nagging.
+   - Neither, one, or both; modelled as a list of pads per side. Each pad: name, nominal dB, optional
+     measured dB, optional power rating.
+   - **RX-side attenuation is compensated per reading:** stored *separately* from the raw level,
+     per sweep, changeable between stations or mid-session: `effectiveDbm = rawDbm + rxPadDb`. Raw
+     data is never altered, so a wrong pad value can be corrected later.
+   - **TX-side attenuation is session metadata:** constant for the whole calibration, it does not
+     change the pattern shape. It is used for the link-budget prediction and safety checks only.
+   - Keep the same RX pad in place for both the reference pass and the Yagi pass, so its (slightly
+     frequency-dependent) loss cancels in the comparison.
+   - The app keeps a small library of the user's pads. Measured values matter most for the
+     signal-strength term (levels compared across stations); the bearing fit only needs shape.
+   - **TX-side caveats.** These go in the **user guide**, not in pop-ups. The UI shows at most a
+     small, non-blocking note next to a TX pad ("see guide: TX-side pads"). The one thing that stays
+     an on-screen warning is the predicted level at the tinySA input exceeding its limit, because that
+     is hardware protection and applies to either placement.
+     - A TX pad absorbs almost all the radio's power (5 W in → ~5 W heat for a 40 dB pad), so it must
+       be rated for continuous use at that power; warn if the rating is missing or too low.
+     - With a large TX pad, the radio's own case/feedline leakage can rival the attenuated antenna
+       signal and distort the measured pattern. Warn above ~30 dB TX attenuation; optionally offer a
+       leakage check (swap the source antenna for a dummy load and see whether any signal remains).
+     - TX pad plus RX pad together can push the signal toward the noise floor; the headroom check
+       must include both.
+   - Prompts: ask for the current pad configuration at session start and whenever the level pegs
+     (suggest adding RX attenuation) or sits near the noise floor (suggest removing one). A forgotten
+     pad silently costs its full loss in sensitivity, so a suspiciously low level triggers a reminder.
+   - The profile records the pad configuration used when it was calibrated; the normalized pattern
+     does not depend on it, so the profile stays valid with or without pads in the field.
+1. Reference pass: measure the reference antenna, then swap in the Yagi at the same spot.
+2. Sweep ±90° (or full 360° to capture front-to-back), left-right and back, several passes.
+3. Rotate 90° about the boom and repeat (second plane / cross-polar).
+4. App fits boresight, builds the pattern table, computes -3 dB / -10 dB widths, front-to-back,
+   sidelobes, repeatability score, and per-direction latency offset.
+5. Measure the reference again at the end: any difference is source drift, shown as an uncertainty.
+
+Profile (JSON, versioned, shareable): `name, schemaVersion, date, bands[{freq, patterns[{plane, angleDeg[], relDb[]}]}],
+beamwidth3dB, frontToBack, polarization, reference{name, gainDbi?}, gainDbr, cableLossDb, quality, notes`.
+The normalized pattern is independent of the reference antenna; only the gain figure depends on it.
+Patterns drift with frequency for narrowband home-built antennas, so a profile is valid only near its
+calibrated band, and the app should say so.
+
+## 7. tinySA interface
+
+Researched (wiki plus firmware source); details and the verification list are in
+[docs/TINYSA-INTERFACE.md](docs/TINYSA-INTERFACE.md). Verdict: feasible on the basic model. The real
+sweep sample rate is the one number still to be measured on the unit. The bullets below are the older
+pre-research notes; where they disagree with that file, the file wins.
+
+- Serial-over-USB (CDC), text command shell. Android host mode plus a USB-serial library. OTG cable.
+- Likely useful commands: `version`, `sweep`, `scan`, `scanraw`, `rbw`, `frequencies`, `data`, `marker`,
+  `attenuate`. Basic vs Ultra differ in commands and range. Detect via `version`.
+- Open question: achievable sample rate in zero-span vs narrow `scan`; this limits sweep speed.
+- Open question: level offsets/cal and the exact input range used for UHF on the basic model.
+- Safety: stay well under the input limit; do not transmit near the analyzer; use attenuation up close.
+
+## 8. UX principles
+
+- One-handed, sunlight-readable, big buttons, works with gloves. Offline by default.
+- **Audio feedback** — pitch tracks signal strength, so you can hunt with eyes on the road/antenna.
+- **Log raw data, derive results.** Store every raw sample so algorithms can be improved and old
+  sessions re-processed. Sessions exportable (CSV/GPX/KML), imports for replay.
+- Show confidence everywhere: GPS accuracy, bearing sigma, fit quality, "weak geometry" warnings.
+- Near-field: prompt to add attenuation when the level pegs.
+- Unit tests plus a simulator with noise, multipath-style outliers and bad geometry, so accuracy claims
+  are measured before field use.
+
+## 9. Risks
+
+| Risk | Mitigation |
+|------|------------|
+| Phone compass corrupted by boom/electronics | Gyro-relative sweeps; manual override; larger sigma |
+| Reflections give false bearings | Robust fitting, multi-station consensus, signal-term sanity check |
+| tinySA sweep too slow for a swing | Zero-span, narrow scan, sweep-speed coaching, latency fit |
+| Source/pattern drift between passes | Bracketed reference, repeatability score |
+| Body/ground affect the pattern | Calibrate the way you hold it; tripod; repeat passes |
+| USB host reliability on Android | Reconnect handling, early hardware test |
+
+## 10. Punch list
+
+Order matters; each step has a "done when".
+
+**Phase 0 — Prep (before code)**
+- [ ] Read the tinySA USB command docs; capture `help` / `version` from the user's own unit.
+      *Done when:* command table for the user's model is written down.
+- [ ] Skim the Hackaday tinySA-on-Android project and SDR Direction Finder UX for ideas.
+
+**Phase 1 — Core (PC-testable Kotlin, no Android)**
+- [x] Local metric frame, bearing/geometry utilities, least-squares intersection (rms residual and
+      crossing angle reported; a proper error ellipse is still to do).
+- [x] Simulator: sources, noisy bearings, outliers, signal model. *Done when:* tests reproduce known fixes.
+- [x] Likelihood grid with bearing term; 90% region extraction.
+- [x] Signal-strength term (relative-distance ring) and combined fix. (Implemented and exercised by the
+      simulated-sweep tests; no isolated test of the signal term yet.)
+- [ ] Robust/outlier handling and geometry-quality warning. (Outlier mixture done and tested; the
+      weak-geometry *warning* is not surfaced yet, though `minCrossingAngleDeg` is computed.)
+
+**Phase 2 — Pattern and calibration (core)**
+- [ ] Pattern model and profile JSON (read/write, versioned). (Pattern model with interpolation and
+      Gaussian fallback done; JSON profile read/write not yet.)
+- [x] Sweep fit: slide pattern over (angle, dB) samples → bearing + sigma. Gaussian fallback.
+- [ ] Profile builder from calibration passes (boresight, widths, F/B, repeatability, lag fit).
+      *Done when:* simulated calibration recovers a known pattern within tolerance.
+
+**Phase 3 — Android shell, manual input**
+- [ ] Project, GPS station capture, rotation-vector heading + declination, gyro-relative sweep capture.
+- [ ] Station list, local north-up plot with wedges and heat map, manual dB entry.
+- [ ] Session storage with raw samples, CSV/GPX/KML export.
+      *Done when:* a full session can be run with typed-in readings and produces a fix on the phone.
+
+**Phase 4 — tinySA driver**
+- [ ] USB serial connect, model detection, `SignalSource` implementation, reconnect handling.
+- [ ] Frequency/RBW/attenuation control from the app; sample-rate characterization.
+- [ ] Audio-tone feedback. *Done when:* live signal drives a sweep with sensible readings.
+
+**Phase 5 — Calibration UI and validation**
+- [ ] Guided calibration flow and the antenna library (reference vs directional entries).
+- [ ] User guide section on pads/attenuation: RX side preferred (protects the analyzer); TX-side
+      caveats (continuous power rating, case/feedline leakage above ~30 dB, combined headroom,
+      optional dummy-load leakage check).
+- [ ] Field validation against a known source (handheld on a tripod, known coordinates); record error
+      against predicted uncertainty. *Done when:* predicted 90% region contains the truth ~90% of trials.
+
+**Phase 6 — Maps**
+- [ ] osmdroid/MapLibre with OSM tiles, offline tile cache, overlay of stations, wedges, heat map, fix.
+- [ ] KML export polish, map-based session review.
+
+**Later / maybe**
+- [ ] Profile sharing format and a small public library of homebrew Yagi profiles.
+- [ ] Separate SDR-based system reusing `core/`.
+- [ ] Multi-frequency profiles, elevation cuts.
+
+## 11. Open questions
+
+- tinySA model: **basic** (STM32F072 / Cortex-M0, firmware `tinySA_v1.4-175-g1419a93`, built Jul 2 2024,
+  from the version screen; confirm with the `version` command). Case marking: +10 dBm RF max, 10 VDC max.
+  Still open: which bands matter most for the noise sources.
+- Real sweep rate in zero-span / narrow scan on the user's unit.
+- Preferred map library after trying osmdroid vs MapLibre.
+- Licence for the repo (the user's other projects are public).

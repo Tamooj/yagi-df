@@ -44,7 +44,7 @@ object Json {
                 for ((k, x) in v) {
                     if (!first) sb.append(',')
                     first = false
-                    newline(sb, level + 1)
+                    newline(sb, if (level >= 0) level + 1 else -1)
                     writeString(sb, k as String)
                     sb.append(if (level >= 0) ": " else ":")
                     writeValue(sb, x, if (level >= 0) level + 1 else -1)
@@ -62,7 +62,7 @@ object Json {
         sb.append('[')
         for ((idx, x) in v.withIndex()) {
             if (idx > 0) sb.append(if (inline) "," else ",")
-            if (!inline) newline(sb, level + 1) else if (idx > 0 && level >= 0) sb.append(' ')
+            if (!inline) newline(sb, if (level >= 0) level + 1 else -1) else if (idx > 0 && level >= 0) sb.append(' ')
             writeValue(sb, x, if (level >= 0) level + 1 else -1)
         }
         if (!inline) newline(sb, level)

@@ -229,6 +229,14 @@ Order matters; each step has a "done when".
       *Done when:* simulated calibration recovers a known pattern within tolerance.
 
 **Phase 3 — Android shell, manual input**
+- [x] **Dev telemetry (temporary, `devlog/`)**: the phone streams readings and log lines over the LAN to a
+      listener on the PC so Claude Code can read them as they arrive during development. Unauthenticated plain
+      TCP by the owner's choice (isolated home LAN, run by hand, removed from release builds); kept as a
+      self-contained folder and Gradle module, possibly its own repository later. Listener
+      `devlog/listener/devlog_listener.py` (stdlib only, one JSON object per line, files in `devlogs/`, adds
+      receive time for clock-skew); client `devlog/.../DevLogClient.kt` (`java.net` only, never blocks, bounded
+      queue, reconnects). 5 listener tests + 4 client tests; verified end to end on loopback. Still to do: wire it
+      into the Android debug build (INTERNET permission, debug-only dependency).
 - [ ] Project, GPS station capture, rotation-vector heading + declination, gyro-relative sweep capture.
 - [ ] Station list, local north-up plot with wedges and heat map, manual dB entry.
 - [ ] Session storage with raw samples, CSV/GPX/KML export.

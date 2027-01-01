@@ -94,6 +94,13 @@ class ProfileTest {
         assertEquals(60.0, p.beamwidth3dB(146.0), 0.6)
     }
 
+    @Test fun compactJsonIsOneLine() {
+        val v = linkedMapOf<String, Any?>("a" to listOf(linkedMapOf("k" to 1), linkedMapOf("k" to 2)), "o" to linkedMapOf("x" to "y"))
+        val s = Json.write(v, indent = false)
+        assertFalse(s.contains('\n'), s)
+        assertEquals(v["o"], (Json.parse(s) as Map<*, *>)["o"])
+    }
+
     @Test fun jsonRoundTripsEscapesAndNumbers() {
         val v = linkedMapOf<String, Any?>("s" to "tab\there \"q\" \\ é \u0001", "n" to 1.5e-7, "i" to 3, "b" to true, "z" to null,
             "l" to listOf(1.0, 2.5), "o" to linkedMapOf("k" to emptyList<Any?>()))

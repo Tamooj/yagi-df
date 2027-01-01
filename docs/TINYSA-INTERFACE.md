@@ -177,10 +177,11 @@ Setup: Baofeng UV-5RM on GMRS channel 2 (462.5875 MHz nominal), medium power, PT
 duckie antenna, 40 dB pad (RX side), tinySA high input, radio in hand a short distance away. Script
 `tools/tinysa_keyed.py`. No-signal floor at 30 kHz RBW, 0 dB attenuation: -117.4 dBm.
 
-- **Carrier found at 462.5748 MHz, 12.7 kHz (27 ppm) below nominal**: -42.9 dBm at the analyzer (48 dB above
-  the scan median), i.e. about -2.9 dBm at the antenna terminals with the 40 dB pad. The radio is good to a
-  few ppm, so most of this is the tinySA basic's crystal: expect tens of kHz of frequency error at UHF, and
-  have the app search for a carrier, not assume an exact frequency.
+- **Carrier found at -42.9 dBm at the analyzer** (48 dB above the scan median), i.e. about -2.9 dBm at the
+  antenna terminals with the 40 dB pad. *Correction (see the follow-up below):* the first run reported the
+  peak at 462.5748 MHz and I blamed a 27 ppm tinySA crystal error. That was wrong: the 30 kHz filter has a
+  flat top about 25 kHz wide, so the max-hold "peak" landed anywhere on it. The true carrier is at about
+  462.587 MHz, within 1 kHz of nominal.
 - **30 kHz and 100 kHz RBW agree exactly (-42.9 dBm, sd 0.0 to 0.16 dB)** on the keyed carrier: a steady
   narrowband carrier is the right level reference, unlike FM broadcast. Steady to within the ~0.5 dB quantum.
 - **10 kHz RBW read -74.9 dBm, 32 dB lower, unexplained.** The signal was steady (sd 0.27) and 47 dB above its
@@ -202,6 +203,32 @@ duckie antenna, 40 dB pad (RX side), tinySA high input, radio in hand a short di
 - **`attenuate auto` on the high input settles at 34 dB** in a 240 to 350 MHz sweep (it was 0 dB on the low
   input in the same range). So auto attenuation depends on the input; never rely on it (see above).
 - The unit was left on the HIGH input (antenna is on the high port), 240 to 350 MHz, RBW auto, attenuation auto.
+
+### Keyed-carrier follow-up (same day): what the oddities were
+
+- **10 kHz RBW reading 32 dB low: explained.** The zero-span capture was centred 12 kHz off the true carrier
+  (see above), which a 30 or 100 kHz filter hardly notices (flat top) but a 10 kHz filter cuts by about 25 to
+  30 dB (its response is -24 to -25 dB at +/-10 kHz). The peak as a function of RBW: 30 kHz 462.5768 (flat
+  top), 10 kHz 462.5848, 3 kHz 462.5868 MHz. So the tinySA's frequency axis is good to about 1 kHz at 462 MHz
+  and there is no crystal problem. The lesson for the app: locate the carrier with a narrow RBW (or take the
+  centre of the flat top) before zero-span work, and do not read the peak frequency off a wide RBW.
+- **Floor vs internal attenuation: reproducible, radio unkeyed.** On the high input at 30 kHz RBW the floor is
+  -117.5 dBm at 0 dB and -83.5 dBm at both 10 dB and 20 dB (10 kHz RBW: -121.9, then -88.0). It scales with RBW
+  (about 4.5 dB per 3x), so it is broadband noise, not a spur, but it is 34 dB above the 0 dB floor and does
+  not grow with more attenuation. Treat "any internal attenuation" on the high input as costing about 34 dB of
+  sensitivity. Use 0 dB internal attenuation and protect the input with an external pad instead.
+- **Level through the attenuator:** the carrier read -43.4/-45.9/-45.4 dBm at 0/10/20 dB, so the reading is
+  not referred perfectly; stay on 0 dB internally.
+- **`scan` reads about 3 dB lower than `scanraw` on the same carrier** (-45.9 vs -42.9 dBm at 30 kHz; the FM
+  test showed `data 2` vs `scanraw` at +3.5 dB). It is a consistent offset between the two paths, so a relative
+  bearing is unaffected as long as one path is used. Which is absolutely right is unknown.
+- **Timing.** Three captures, beep 2.0 s after the command, the carrier rose 0.395 to 0.481 s after the beep
+  (mean 0.43 s, spread 0.09 s). That total includes the operator's reaction (about 0.2 to 0.3 s), the
+  handheld's key-up (about 0.1 s) and the speaker latency, so there is no large hidden delay in the tinySA. The
+  PC-side arrival time of a sample was 0.07 to 0.18 s later than its index/rate time (consistent with the
+  known 0.13 s start-up overhead before the first sample), and the rate was a steady 27,000 samples/s on the
+  high input in these runs. So: timestamp sample i as `t_command + 0.13 s + i / rate`, with the rate measured
+  per capture, and refine the remaining lag from the swing fit.
 
 ## Still unverified / to measure on the unit
 

@@ -140,6 +140,14 @@ clear line of sight, source elevated):
 Profile (JSON, versioned, shareable): `name, schemaVersion, date, bands[{freq, patterns[{plane, angleDeg[], relDb[]}]}],
 beamwidth3dB, frontToBack, polarization, reference{name, gainDbi?}, gainDbr, cableLossDb, quality, notes`.
 The normalized pattern is independent of the reference antenna; only the gain figure depends on it.
+
+As implemented (schema version 1; `core/.../Profile.kt`): `schemaVersion, name, date, kind, polarization,
+reference{name, gainDbi}, gainDbr, bands[{centerMHz, minMHz, maxMHz, patterns[{plane, crossPol, notes, angleDeg[],
+relDb[]}]}], setup{sourceRadio, sourcePowerSetting, sourceAntenna, distanceM, sourceHeightM, cableLossDb,
+tinySaInput, tinySaAttenuation, pads[{side rx|tx, name, nominalDb, measuredDb, powerRatingW}]},
+quality{passes, repeatabilityDb, referenceDriftDb, lagSec}, notes`. Beamwidths and front-to-back are not stored;
+they are computed from the pattern so they cannot disagree with it. One file per antenna; the file name comes
+from the name and date.
 Patterns drift with frequency for narrowband home-built antennas, so a profile is valid only near its
 calibrated band, and the app should say so.
 
@@ -206,8 +214,10 @@ Order matters; each step has a "done when".
       weak-geometry *warning* is not surfaced yet, though `minCrossingAngleDeg` is computed.)
 
 **Phase 2 — Pattern and calibration (core)**
-- [ ] Pattern model and profile JSON (read/write, versioned). (Pattern model with interpolation and
-      Gaussian fallback done; JSON profile read/write not yet.)
+- [x] Pattern model and profile JSON (read/write, versioned): `Profile.kt`, `Json.kt` (dependency-free),
+      `ProfileTest`. Human-readable `name` and `notes` per profile and per pattern cut; safe file names
+      (`pvc-yagi-a_2027-01-01.json`); unknown fields ignored; newer schemas refused with a clear message;
+      bands with out-of-band detection; an ASSUMED Gaussian stand-in profile for use before a calibration.
 - [x] Sweep fit: slide pattern over (angle, dB) samples → bearing + sigma. Gaussian fallback.
 - [ ] Profile builder from calibration passes (boresight, widths, F/B, repeatability, lag fit).
       *Done when:* simulated calibration recovers a known pattern within tolerance.

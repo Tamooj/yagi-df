@@ -159,6 +159,10 @@ Setup: 24 in telescoping whip straight onto the **low** input, no pad, `mode low
   a steady CW or unmodulated narrowband carrier is needed.
 - **Unexplained:** an earlier 30 to 300 MHz survey showed a floor near -71 dBm (about 28 dB above the
   FM-band floor at the same RBW). It may have been taken with the antenna not connected; repeat it.
+- **NOAA Weather Radio check** (162.3 to 162.65 MHz, RBW 10 kHz, 4 scans max-hold, 24 in whip, low input):
+  only channel 1 (162.400 MHz) showed, about -89 dBm, +8.5 dB above a -98 dBm median; the other six channels
+  were not visible (only the nearest transmitter is strong). Usable as a narrowband, steady candle, but
+  much weaker than FM broadcast (+25 dB), so it needs a lower pass threshold.
 - The unit was left in low-input mode, 88 to 110 MHz, auto RBW (168 kHz), sweeping.
 
 ## Still unverified / to measure on the unit

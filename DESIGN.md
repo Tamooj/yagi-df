@@ -220,6 +220,8 @@ Order matters; each step has a "done when".
 - [ ] USB serial connect, model detection, `SignalSource` implementation, reconnect handling.
 - [ ] Frequency/RBW/attenuation control from the app; sample-rate characterization.
 - [ ] Audio-tone feedback. *Done when:* live signal drives a sweep with sensible readings.
+- [ ] Path check (section 12): candle catalog, scan/pass logic, result recorded in the session setup.
+      *Done when:* it passes on FM with the whip on the low input and reports "no signal" with the antenna off.
 
 **Phase 5 — Calibration UI and validation**
 - [ ] Guided calibration flow and the antenna library (reference vs directional entries).
@@ -246,3 +248,31 @@ Order matters; each step has a "done when".
 - Real sweep rate in zero-span / narrow scan on the user's unit.
 - Preferred map library after trying osmdroid vs MapLibre.
 - Licence for the repo (the user's other projects are public).
+
+## 12. Path check (canned known-signal test)
+
+A quick, repeatable "can the analyzer see something that must be there?" test, run alongside the
+calibration tests and offered at the start of a session. It proves the **signal path is alive**
+(input port, antenna, connectors, pad, frequency window). It does **not** prove level accuracy.
+
+- **Candle catalog**, editable per region (broadcast allocations differ by country):
+  - Low input (up to ~350 MHz): **FM broadcast** 87.5–108 MHz (wideband, ubiquitous; expect 15–25 dB
+    above the floor on a whip; use RBW ~100 kHz); **NOAA Weather Radio** 162.400, .425, .450, .475, .500,
+    .525, .550 MHz (7 channels, 25 kHz apart, narrowband and continuous, but usually only the nearest
+    transmitter is strong; use RBW ~10 kHz; about 8 dB above the floor was seen on a 24 in whip, so the
+    pass threshold must be lower than for FM); **AM broadcast** 530–1700 kHz (optional, needs a suitable
+    antenna; a whip is poor).
+  - High input (240–960 MHz): no universal candle. Candidates depend on location: UHF TV 470–608 MHz,
+    cellular downlinks ~700–900 MHz (steady but wideband), or an active test with the user's own
+    Baofeng (e.g. 433/446 MHz). Users can add their own candles, and the app can remember which ones
+    worked at which place.
+- **Method:** set the input port, scan each candle band a few times (max-hold), take the median as the
+  floor, find the strongest peak(s). Pass when a peak sits at least N dB above the floor (N per candle).
+  Report which candle, at what frequency and level, and the input/pad/antenna used. If nothing shows:
+  "no signal above the noise: check the antenna connection, input port and frequency".
+- **Health tracking:** remember the last good candle level for the same antenna/pad/location. A
+  large drop (for example 10 dB) suggests a loose connector, a damaged antenna or a forgotten pad.
+- **Use in sessions:** record the result in the session setup next to the input port and pad, so later
+  readings can be interpreted.
+- **Not a scaling reference:** FM broadcast is wideband (+/-75 kHz) so its level fluctuates and rises with
+  RBW; use it for presence, not for level accuracy. Scaling needs a steady unmodulated narrowband carrier.

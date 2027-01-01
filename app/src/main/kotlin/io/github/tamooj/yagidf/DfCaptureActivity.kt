@@ -54,6 +54,9 @@ class DfCaptureActivity : Activity(), SensorEventListener {
     private var useBack = true
     private var declination = 0.0
     @Volatile private var liveHeading = Double.NaN
+    @Volatile private var rawHeading = Double.NaN      // phone heading before the boom offset
+    @Volatile private var mountOffset = 0.0
+    private lateinit var knownField: EditText
     @Volatile private var lastLevel = Double.NaN
     @Volatile private var running = false
     @Volatile private var stopRequested = false
@@ -67,8 +70,8 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         override fun run() {
             val h = if (liveHeading.isNaN()) "--" else "%.1f".format(Angles.wrap360(liveHeading + declination))
             val l = if (lastLevel.isNaN()) "--" else "%.1f".format(lastLevel)
-            live.text = "HEADING %s deg true\nLEVEL %s dBm at analyzer\n%s\nblocks %d   headings %d\ntinySA %s".format(
-                h, l, status, levels.size, headings.size, if (TinySaHub.connected) "connected" else "NOT connected")
+            live.text = "HEADING %s deg true\nLEVEL %s dBm at analyzer\n%s\nblocks %d   headings %d\ntinySA %s\nboom offset %+.1f deg".format(
+                h, l, status, levels.size, headings.size, if (TinySaHub.connected) "connected" else "NOT connected", mountOffset)
             ui.postDelayed(this, 150)
         }
     }
@@ -84,15 +87,8 @@ class DfCaptureActivity : Activity(), SensorEventListener {
             }
         } catch (_: SecurityException) {}
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 32, 32, 32)
-            setOnApplyWindowInsetsListener { v, insets ->
-                val b = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(32 + b.left, 32 + b.top, 32 + b.right, 32 + b.bottom)
-                insets
-            }
-        }
+        val root = Ui.column(this)
+        mountOffset = Mount.offsetDeg(this)
         fun field(hint: String, value: String, decimal: Boolean) = EditText(this).apply {
             this.hint = hint; setText(value); setSingleLine()
             inputType = InputType.TYPE_CLASS_NUMBER or (if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0)
@@ -113,11 +109,30 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         root.addView(mountButton)
         startButton = btn("Start capture") { if (running) stopRequested = true else start() }
         root.addView(startButton)
+
+        // One-time alignment of the phone to the boom: point the boom at something whose magnetic bearing you know.
+        root.addView(TextView(this).apply { text = "Phone twist on the boom (one-time alignment)"; textSize = 11f })
+        knownField = field("boom is pointing at (magnetic), degrees", "", true)
+        root.addView(knownField)
+        root.addView(btn("Set boom offset from that bearing") { calibrateOffset() })
+        root.addView(btn("Clear boom offset") { setOffset(0.0) })
+
         live = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 13f }
-        root.addView(live)
         result = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f }
-        root.addView(ScrollView(this).apply { addView(result) })
-        setContentView(root)
+        val right = Ui.column(this).apply { addView(live); addView(result) }
+        setContentView(Ui.twoColumns(this, root, right))
+    }
+
+    private fun setOffset(deg: Double) {
+        mountOffset = Angles.wrap180(deg)
+        Mount.setOffsetDeg(this, mountOffset)
+        say("Boom offset is now %+.1f deg (added to the phone's heading).".format(mountOffset))
+    }
+
+    private fun calibrateOffset() {
+        val known = knownField.text.toString().toDoubleOrNull()
+        if (known == null || rawHeading.isNaN()) { say("Enter the magnetic bearing the boom is pointing at, with the phone mounted and steady."); return }
+        setOffset(Angles.wrap180(known - rawHeading))
     }
 
     private fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
@@ -150,7 +165,8 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         SensorManager.getRotationMatrixFromVector(rot, e.values)
         val top = Angles.wrap360(Math.toDegrees(atan2(rot[1].toDouble(), rot[4].toDouble())))
         val back = Angles.wrap360(Math.toDegrees(atan2(-rot[2].toDouble(), -rot[5].toDouble())))
-        val h = if (useBack) back else top
+        rawHeading = if (useBack) back else top
+        val h = Angles.wrap360(rawHeading + mountOffset)
         liveHeading = h
         if (running) headings += HeadingSample(e.timestamp / 1e9, h)
     }
@@ -188,7 +204,7 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         status = "CAPTURING"
         val hz = Math.round(mhz * 1e6)
         DevStream.client?.event("df_start", mapOf("mhz" to mhz, "seconds" to secs, "padDb" to pad, "beamwidth" to width,
-            "declination" to declination, "mount" to if (useBack) "back" else "top"))
+            "declination" to declination, "mount" to if (useBack) "back" else "top", "boomOffset" to mountOffset))
         worker = Thread {
             val endNs = SystemClock.elapsedRealtimeNanos() + secs * 1_000_000_000L
             try {

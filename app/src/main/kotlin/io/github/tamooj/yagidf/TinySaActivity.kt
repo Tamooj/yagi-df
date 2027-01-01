@@ -30,15 +30,7 @@ class TinySaActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 32, 32, 32)
-            setOnApplyWindowInsetsListener { v, insets ->
-                val b = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(32 + b.left, 32 + b.top, 32 + b.right, 32 + b.bottom)
-                insets
-            }
-        }
+        val root = Ui.column(this)
         root.addView(TextView(this).apply { text = "tinySA link"; textSize = 20f; setTypeface(null, Typeface.BOLD) })
         root.addView(button("Connect") { connect() })
         root.addView(button("Read settings") { readSettings() })
@@ -53,8 +45,7 @@ class TinySaActivity : Activity() {
         root.addView(pointsField)
         root.addView(button("Measure (zero-span)") { measure() })
         log = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f }
-        root.addView(ScrollView(this).apply { addView(log) })
-        setContentView(root)
+        setContentView(Ui.twoColumns(this, root, Ui.column(this).apply { addView(log) }))
         say("USB now: " + UsbLink.describeDevices(this))
         say("Keep the 40 dB pad between the antenna and the tinySA.")
         // Started by plugging the tinySA in: connect straight away.

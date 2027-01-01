@@ -52,6 +52,7 @@ class SwingActivity : Activity(), SensorEventListener {
     private var useBack = true                 // true: boom = back of phone (upright); false: boom = top edge (flat)
     private var declination = 0.0
     private var declinationKnown = false
+    private var mountOffset = 0.0              // phone twist on the boom, set on the DF capture screen
     private var sourceMark: Double? = null     // true heading (degrees) when "Mark source" was pressed
 
     private var recording = false
@@ -83,15 +84,7 @@ class SwingActivity : Activity(), SensorEventListener {
             }
         }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 32, 32, 32)
-            setOnApplyWindowInsetsListener { v, insets ->
-                val b = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(32 + b.left, 32 + b.top, 32 + b.right, 32 + b.bottom)
-                insets
-            }
-        }
+        val root = Ui.column(this)
         root.addView(TextView(this).apply { text = "Swing recorder"; textSize = 20f; setTypeface(null, Typeface.BOLD) })
         mountButton = Button(this).apply {
             setOnClickListener { useBack = !useBack; updateMountText() }
@@ -110,10 +103,9 @@ class SwingActivity : Activity(), SensorEventListener {
         }
         root.addView(recordButton)
         live = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 14f }
-        root.addView(live)
         result = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f }
-        root.addView(ScrollView(this).apply { addView(result) })
-        setContentView(root)
+        val right = Ui.column(this).apply { addView(live); addView(result) }
+        setContentView(Ui.twoColumns(this, root, right))
     }
 
     private fun updateMountText() {
@@ -123,6 +115,7 @@ class SwingActivity : Activity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
+        mountOffset = Mount.offsetDeg(this)
         for (type in intArrayOf(Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_GYROSCOPE)) {
             // 100 per second: above SENSOR_DELAY_GAME (about 47/s) and below the 200/s limit that needs no special permission.
             sm.getDefaultSensor(type)?.let { sm.registerListener(this, it, 10_000) }
@@ -147,7 +140,7 @@ class SwingActivity : Activity(), SensorEventListener {
                 haveRot = true
                 val top = Angles.wrap360(Math.toDegrees(atan2(rot[1].toDouble(), rot[4].toDouble())))
                 val back = Angles.wrap360(Math.toDegrees(atan2(-rot[2].toDouble(), -rot[5].toDouble())))
-                val boom = if (useBack) back else top
+                val boom = Angles.wrap360((if (useBack) back else top) + mountOffset)
                 liveHeading = boom
                 if (recording) {
                     val t = (e.timestamp - t0Ns) / 1e9

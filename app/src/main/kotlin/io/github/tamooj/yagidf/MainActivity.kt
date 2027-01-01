@@ -88,15 +88,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
         sm = getSystemService(SENSOR_SERVICE) as SensorManager
         lm = getSystemService(LOCATION_SERVICE) as LocationManager
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 32, 32, 32)
-            setOnApplyWindowInsetsListener { v, insets ->
-                val b = insets.getInsets(WindowInsets.Type.systemBars())
-                v.setPadding(32 + b.left, 32 + b.top, 32 + b.right, 32 + b.bottom)
-                insets
-            }
-        }
+        val root = Ui.column(this)
         root.addView(TextView(this).apply { text = "yagi-df sensor check"; textSize = 20f; setTypeface(null, Typeface.BOLD) })
         hostField = EditText(this).apply {
             hint = "desktop IP for dev stream"
@@ -122,8 +114,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
             setOnClickListener { startActivity(Intent(this@MainActivity, TinySaActivity::class.java)) }
         })
         statusView = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 13f; gravity = Gravity.START }
-        root.addView(statusView)
-        setContentView(root)
+        setContentView(Ui.twoColumns(this, root, Ui.column(this).apply { addView(statusView) }))
 
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)

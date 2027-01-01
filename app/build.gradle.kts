@@ -22,6 +22,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(libs.usb.serial)      // tinySA over USB (CDC serial)
     // Development telemetry to the desktop (see devlog/README.md). To be restricted to debug builds later.
     implementation(project(":devlog"))
 }

@@ -2,6 +2,7 @@ package io.github.tamooj.yagidf
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.hardware.GeomagneticField
@@ -41,7 +42,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
     private lateinit var streamButton: Button
     private val ui = Handler(Looper.getMainLooper())
 
-    private var log: DevLogClient? = null
+    private val log: DevLogClient? get() = DevStream.client
 
     private val rot = FloatArray(9)
     private val orient = FloatArray(3)
@@ -99,7 +100,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
         root.addView(TextView(this).apply { text = "yagi-df sensor check"; textSize = 20f; setTypeface(null, Typeface.BOLD) })
         hostField = EditText(this).apply {
             hint = "desktop IP for dev stream"
-            setText(getPreferences(MODE_PRIVATE).getString("host", "192.168.1.23"))
+            setText(DevStream.host(this@MainActivity))
             setSingleLine()
         }
         root.addView(hostField)
@@ -108,6 +109,14 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
             setOnClickListener { toggleStream() }
         }
         root.addView(streamButton)
+        root.addView(Button(this).apply {
+            text = "Swing recorder"
+            setOnClickListener { startActivity(Intent(this@MainActivity, SwingActivity::class.java)) }
+        })
+        root.addView(Button(this).apply {
+            text = "tinySA link"
+            setOnClickListener { startActivity(Intent(this@MainActivity, TinySaActivity::class.java)) }
+        })
         statusView = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 13f; gravity = Gravity.START }
         root.addView(statusView)
         setContentView(root)
@@ -116,11 +125,12 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)
         }
         // Development convenience: resume streaming if it was on when the app was last used.
-        if (getPreferences(MODE_PRIVATE).getBoolean("stream", false)) toggleStream()
+        if (DevStream.wantedOn(this) && DevStream.client == null) toggleStream()
     }
 
     override fun onResume() {
         super.onResume()
+        streamButton.text = if (DevStream.client != null) "Stop dev stream" else "Start dev stream"
         registerSensors()
         startGps()
         ui.post(refresh)
@@ -209,26 +219,13 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
     }
 
     private fun toggleStream() {
-        val current = log
-        if (current != null) {
-            log = null
-            getPreferences(MODE_PRIVATE).edit().putBoolean("stream", false).apply()
-            Thread { current.log("info", "stream stopped by user"); current.close() }.start()
+        if (DevStream.client != null) {
+            DevStream.stop(this)
             streamButton.text = "Start dev stream"
-            return
+        } else {
+            DevStream.start(this, hostField.text.toString().trim(), sm)
+            streamButton.text = "Stop dev stream"
         }
-        val host = hostField.text.toString().trim()
-        getPreferences(MODE_PRIVATE).edit().putString("host", host).putBoolean("stream", true).apply()
-        val c = DevLogClient(host, 9777, "phone-${Build.MODEL}")
-        c.log("info", "stream started: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-        for (s in sm.getSensorList(Sensor.TYPE_ALL).filter {
-            it.type in setOf(Sensor.TYPE_ROTATION_VECTOR, Sensor.TYPE_GAME_ROTATION_VECTOR, Sensor.TYPE_GYROSCOPE, Sensor.TYPE_MAGNETIC_FIELD)
-        }) {
-            c.event("sensor_info", mapOf("name" to s.name, "sensorType" to s.type, "minDelayUs" to s.minDelay,
-                "maxDelayUs" to s.maxDelay, "resolution" to s.resolution, "vendor" to s.vendor))
-        }
-        log = c
-        streamButton.text = "Stop dev stream"
     }
 
     private fun f(v: Double, d: Int = 1) = if (v.isNaN()) "--" else "%.${d}f".format(v)

@@ -13,7 +13,8 @@ import sys
 import serial
 
 sys.path.insert(0, os.path.dirname(__file__))
-from tinysa_timing import Shell, detect_rbw_mode, restore_rbw  # noqa: E402
+from tinysa_timing import (Shell, detect_att_mode, detect_rbw_mode, read_att,  # noqa: E402
+                           restore_att, restore_rbw)
 
 # name, start_hz, stop_hz, points, rbw_khz, min_db_above_floor
 CANDLES = [
@@ -60,17 +61,25 @@ def main():
         sh.wake()
         start, stop, pts = sh.cmd("sweep")[0].split()
         base_rbw = detect_rbw_mode(sh)
+        att_found = read_att(sh)
+        base_att = detect_att_mode(sh)
         results = []
         try:
             sh.cmd("mode low input")
+            # The candles are weak (-60 to -90 dBm): use 0 dB attenuation or the floor rises by the attenuator
+            # value (a stray 30 dB on auto made the check fail from a "bad" starting state).
+            sh.cmd("attenuate 0")
             for c in CANDLES:
                 results.append(check(sh, *c))
         finally:
             sh.wake()
             sh.cmd(f"sweep {start} {stop} {pts}")
             restore_rbw(sh, base_rbw)
+            restore_att(sh, base_att)
             sh.cmd("resume")
         print("Path check, LOW input")
+        print(f"  (started with attenuation {att_found:g} dB, "
+              f"{'auto' if base_att is None else 'manual'}; forced to 0 dB for the check, then put back)")
         for _, line in results:
             print("  " + line)
         passed = [ok for ok, _ in results]
@@ -82,7 +91,7 @@ def main():
         else:
             print("=> Nothing above the noise. Check the antenna connection, that it is on the LOW input,"
                   " and that the band is right for your region.")
-        print("   restored:", sh.cmd("sweep"), "RBW", sh.cmd("rbw")[-1], sh.cmd("status"))
+        print("   restored:", sh.cmd("sweep"), "RBW", sh.cmd("rbw")[-1], "att", read_att(sh), sh.cmd("status"))
         return 0 if any(passed) else 1
 
 

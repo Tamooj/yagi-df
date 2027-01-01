@@ -182,6 +182,8 @@ pre-research notes; where they disagree with that file, the file wins.
 | Source/pattern drift between passes | Bracketed reference, repeatability score |
 | Body/ground affect the pattern | Calibrate the way you hold it; tripod; repeat passes |
 | USB host reliability on Android | Reconnect handling, early hardware test |
+| tinySA auto attenuation moves by itself (0 and 30 dB seen), raising the noise floor by the same amount | Pin attenuation (`attenuate N`) for sweeps and path checks; record it per sweep; never rely on `auto` |
+| App run from an unexpected tinySA state (wrong input, range, RBW, attenuation) | Every procedure sets all the settings it depends on, and snapshots/restores what it changes |
 
 ## 10. Punch list
 

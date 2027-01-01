@@ -105,6 +105,30 @@ def restore_rbw(sh, mode):
     sh.cmd("rbw auto" if mode is None else f"rbw {mode:g}")
 
 
+def read_att(sh):
+    """Current attenuation in dB from a bare `attenuate` (reply: usage line, then the value)."""
+    return float(sh.cmd("attenuate")[-1].strip())
+
+
+def detect_att_mode(sh):
+    """Snapshot attenuation faithfully, like detect_rbw_mode. Returns None if on `auto`, else manual dB.
+
+    Caveat: a manual value that happens to equal what auto would pick right now is reported as auto.
+    Call before changing the sweep range, since auto depends on the sweep.
+    """
+    v0 = read_att(sh)
+    sh.cmd("attenuate auto")
+    v1 = read_att(sh)
+    if abs(v1 - v0) < 0.5:
+        return None
+    sh.cmd(f"attenuate {v0:g}")
+    return v0
+
+
+def restore_att(sh, mode):
+    sh.cmd("attenuate auto" if mode is None else f"attenuate {mode:g}")
+
+
 def longest_run(xs):
     best = cur = 1
     for a, b in zip(xs, xs[1:]):

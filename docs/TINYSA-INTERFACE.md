@@ -157,8 +157,14 @@ Setup: 24 in telescoping whip straight onto the **low** input, no pad, `mode low
   5000-sample means was sd 0.4 dB.
 - **`scanraw` vs `data 2` differ by +3.5 dB in mean** on this fluctuating signal. Inconclusive for scaling:
   a steady CW or unmodulated narrowband carrier is needed.
-- **Unexplained:** an earlier 30 to 300 MHz survey showed a floor near -71 dBm (about 28 dB above the
-  FM-band floor at the same RBW). It may have been taken with the antenna not connected; repeat it.
+- **Auto attenuation moves by itself (explains the earlier -71 dBm floor).** `attenuate` read 0 dB at most
+  times but 30 dB right after a run from a different input/range, and a floor about 28 to 30 dB higher was
+  seen whenever it was at 30 dB (the 30 to 300 MHz survey, and the first path-check attempt from the
+  high-input state: floors -69/-80 dBm instead of -85/-99, so FM margin fell to 11 dB and NOAA to 3 dB
+  and both "failed" even though the stations were there). **Signal levels are referred to the input and
+  did not change** (FM peak -58.4 vs -58.9 dBm), only the floor. Pin attenuation (`attenuate N`) for
+  sweeps and checks. Attenuation mode (auto vs manual) cannot be read directly; `detect_att_mode` in
+  `tools/tinysa_timing.py` infers it by switching to auto and seeing whether the value moves.
 - **NOAA Weather Radio check** (162.3 to 162.65 MHz, RBW 10 kHz, 4 scans max-hold, 24 in whip, low input):
   only channel 1 (162.400 MHz) showed, about -89 dBm, +8.5 dB above a -98 dBm median; the other six channels
   were not visible (only the nearest transmitter is strong). Usable as a narrowband, steady candle, but

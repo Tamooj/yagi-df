@@ -171,6 +171,38 @@ Setup: 24 in telescoping whip straight onto the **low** input, no pad, `mode low
   much weaker than FM broadcast (+25 dB), so it needs a lower pass threshold.
 - The unit was left in low-input mode, 88 to 110 MHz, auto RBW (168 kHz), sweeping.
 
+## Keyed-carrier bench test, HIGH input (2027-01-01)
+
+Setup: Baofeng UV-5RM on GMRS channel 2 (462.5875 MHz nominal), medium power, PTT held with no audio; rubber
+duckie antenna, 40 dB pad (RX side), tinySA high input, radio in hand a short distance away. Script
+`tools/tinysa_keyed.py`. No-signal floor at 30 kHz RBW, 0 dB attenuation: -117.4 dBm.
+
+- **Carrier found at 462.5748 MHz, 12.7 kHz (27 ppm) below nominal**: -42.9 dBm at the analyzer (48 dB above
+  the scan median), i.e. about -2.9 dBm at the antenna terminals with the 40 dB pad. The radio is good to a
+  few ppm, so most of this is the tinySA basic's crystal: expect tens of kHz of frequency error at UHF, and
+  have the app search for a carrier, not assume an exact frequency.
+- **30 kHz and 100 kHz RBW agree exactly (-42.9 dBm, sd 0.0 to 0.16 dB)** on the keyed carrier: a steady
+  narrowband carrier is the right level reference, unlike FM broadcast. Steady to within the ~0.5 dB quantum.
+- **10 kHz RBW read -74.9 dBm, 32 dB lower, unexplained.** The signal was steady (sd 0.27) and 47 dB above its
+  floor, so it was present. Possibilities: the zero-span centre was a few kHz off the carrier and the narrow
+  filter skirt cut it, or the filter is not what `rbw 10` implies. To settle, repeat with a fine scan at 3 and
+  10 kHz around the peak. Until then prefer RBW >= 30 kHz for level work at UHF.
+- **Internal attenuator: the level moved by 2 to 2.5 dB** (0 dB: -43.4, 10 dB: -45.9, 20 dB: -45.4) though it
+  should be referred to the input. So the attenuator steps are not calibrated better than about +/-2.5 dB on
+  this unit; keep attenuation fixed within a session and note it.
+- **Floor at 10 and 20 dB attenuation read -83.5 dBm** (vs -117.5 at 0 dB). Not explained by attenuation (it
+  should rise by about 10 and 20 dB, not 34 and the same for both), and identical at both. It may be a late
+  release of the PTT into the floor measurement, or a spur that appears when the attenuator is engaged.
+  Repeat with the radio off.
+- **Sample rate is not constant.** These captures ran 80000 points in 3.0 s (about 26,700 samples/s) on the
+  high input, against about 15,000/s measured earlier. The app must timestamp samples as they arrive, never
+  assume a rate. The script now measures the rate per capture.
+- **Time alignment is still untested**: the whole capture was keyed, so no keyed-on/off edge was in it. Next:
+  start the capture first and key part-way through, and compare the edge time against a second clock.
+- **`attenuate auto` on the high input settles at 34 dB** in a 240 to 350 MHz sweep (it was 0 dB on the low
+  input in the same range). So auto attenuation depends on the input; never rely on it (see above).
+- The unit was left on the HIGH input (antenna is on the high port), 240 to 350 MHz, RBW auto, attenuation auto.
+
 ## Still unverified / to measure on the unit
 
 1. **Absolute level scaling on a real signal** (compare `scanraw` with the on-screen marker or a known source).

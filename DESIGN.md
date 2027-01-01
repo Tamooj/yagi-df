@@ -222,6 +222,8 @@ Order matters; each step has a "done when".
 - [ ] Audio-tone feedback. *Done when:* live signal drives a sweep with sensible readings.
 - [ ] Path check (section 12): candle catalog, scan/pass logic, result recorded in the session setup.
       *Done when:* it passes on FM with the whip on the low input and reports "no signal" with the antenna off.
+      (PC prototype `tools/tinysa_pathcheck.py`: passes on FM, +26.5 dB, and NOAA, +8 dB, with the 24 in
+      whip on the low input. The antenna-off "no signal" case is still to be checked.)
 
 **Phase 5 — Calibration UI and validation**
 - [ ] Guided calibration flow and the antenna library (reference vs directional entries).

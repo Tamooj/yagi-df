@@ -85,6 +85,26 @@ def rbw_khz(reply_lines):
     return float(reply_lines[-1].lower().replace("khz", "").strip())
 
 
+def detect_rbw_mode(sh):
+    """Snapshot the RBW setting faithfully. Returns None if the unit was on `auto`, else the manual kHz.
+
+    The serial reply only shows the current number, so `auto` and a manual value look the same. Test it:
+    switch to auto and see whether the number stays put (then it was auto). Call this *before* changing
+    the sweep range, because auto depends on the span. Leaves the unit exactly as it found it.
+    """
+    v0 = rbw_khz(sh.cmd("rbw"))
+    sh.cmd("rbw auto")
+    v1 = rbw_khz(sh.cmd("rbw"))
+    if abs(v1 - v0) <= 1.0:
+        return None
+    sh.cmd(f"rbw {v0:g}")
+    return v0
+
+
+def restore_rbw(sh, mode):
+    sh.cmd("rbw auto" if mode is None else f"rbw {mode:g}")
+
+
 def longest_run(xs):
     best = cur = 1
     for a, b in zip(xs, xs[1:]):

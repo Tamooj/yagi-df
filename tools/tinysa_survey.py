@@ -15,7 +15,7 @@ import time
 import serial
 
 sys.path.insert(0, os.path.dirname(__file__))
-from tinysa_timing import Shell, rbw_khz  # noqa: E402
+from tinysa_timing import Shell, detect_rbw_mode, restore_rbw  # noqa: E402
 
 
 def parse(rows):
@@ -41,7 +41,7 @@ def main():
         sh = Shell(ser)
         sh.wake()
         start, stop, pts = sh.cmd("sweep")[0].split()
-        base_rbw = rbw_khz(sh.cmd("rbw"))
+        base_rbw = detect_rbw_mode(sh)
         try:
             if inp:
                 sh.cmd(f"mode {inp} input")
@@ -74,7 +74,7 @@ def main():
         finally:
             sh.wake()
             sh.cmd(f"sweep {start} {stop} {pts}")
-            sh.cmd(f"rbw {base_rbw:g}")
+            restore_rbw(sh, base_rbw)
             sh.cmd("resume")
             print("\nrestored:", sh.cmd("sweep"), sh.cmd("rbw")[-1], sh.cmd("status"))
 

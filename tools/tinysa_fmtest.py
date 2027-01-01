@@ -18,7 +18,7 @@ import time
 import serial
 
 sys.path.insert(0, os.path.dirname(__file__))
-from tinysa_timing import Shell, describe, rbw_khz  # noqa: E402
+from tinysa_timing import Shell, describe, detect_rbw_mode, restore_rbw  # noqa: E402
 
 
 def local_peaks(rows):
@@ -42,8 +42,9 @@ def main():
         sh = Shell(ser)
         sh.wake()
         start, stop, pts = sh.cmd("sweep")[0].split()
-        base_rbw = rbw_khz(sh.cmd("rbw"))
-        print(f"snapshot: sweep {start} {stop} {pts}, rbw {base_rbw:g} kHz")
+        base_rbw = detect_rbw_mode(sh)
+        print(f"snapshot: sweep {start} {stop} {pts}, rbw "
+              f"{'auto' if base_rbw is None else f'{base_rbw:g} kHz'}")
         try:
             print("mode low input ->", sh.cmd("mode low input"))
             sh.cmd("rbw 30")
@@ -99,7 +100,7 @@ def main():
             print("\n== restoring sweep and RBW")
             sh.wake()
             sh.cmd(f"sweep {start} {stop} {pts}")
-            sh.cmd(f"rbw {base_rbw:g}")
+            restore_rbw(sh, base_rbw)
             sh.cmd("resume")
             print("   now:", sh.cmd("sweep"), sh.cmd("rbw")[-1], sh.cmd("status"))
     return 0

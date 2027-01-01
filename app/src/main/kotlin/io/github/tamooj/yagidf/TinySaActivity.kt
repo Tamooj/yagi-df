@@ -25,8 +25,6 @@ class TinySaActivity : Activity() {
     private lateinit var freqField: EditText
     private lateinit var pointsField: EditText
     private val io = Executors.newSingleThreadExecutor()
-    private var link: UsbLink? = null
-    private var shell: TinySaShell? = null
     private val lines = ArrayList<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,29 +78,10 @@ class TinySaActivity : Activity() {
         DevStream.client?.event("tinysa_log", mapOf("msg" to s))
     }
 
-    private fun connect() {
-        val dev = UsbLink.find(this)
-        if (dev == null) { say("No tinySA found. USB now: " + UsbLink.describeDevices(this)); return }
-        say("Found %04x:%04x %s".format(dev.vendorId, dev.productId, dev.productName ?: ""))
-        UsbLink.requestPermission(this, dev) { granted ->
-            if (!granted) { say("USB permission refused. Tap Connect again and choose Allow."); return@requestPermission }
-            io.execute {
-                try {
-                    link?.close()
-                    val l = UsbLink.open(this, dev)
-                    val sh = TinySaShell(l)
-                    val alive = sh.wake()
-                    link = l; shell = sh
-                    say(if (alive) "Connected: the tinySA answered." else "Port open, but no prompt from the tinySA yet (try Read settings).")
-                } catch (e: Exception) {
-                    say("Connect failed: ${e.message}")
-                }
-            }
-        }
-    }
+    private fun connect() = TinySaHub.connect(this, ::say)
 
     private fun run(what: String, body: (TinySaShell) -> Unit) {
-        val sh = shell
+        val sh = TinySaHub.shell
         if (sh == null) { say("Not connected. Tap Connect first."); return }
         io.execute {
             try { body(sh) } catch (e: Exception) { say("$what failed: ${e.message}") }
@@ -143,7 +122,6 @@ class TinySaActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        io.execute { link?.close() }
-        io.shutdown()
+        io.shutdown()            // the USB connection stays open in TinySaHub for the other screens
     }
 }

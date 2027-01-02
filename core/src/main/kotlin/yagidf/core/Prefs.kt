@@ -72,6 +72,14 @@ object Prefs {
     val KEEP = string(SETTINGS, "keep", "20", "7")
     val RBW = string(SETTINGS, "rbw", "30", "100")
 
+    // Antenna, until it moves into a profile record. Gain in dBi; the label is free text.
+    val GAIN = string(SETTINGS, "gain", "6", "9")
+    val ANTENNA = string(SETTINGS, "antenna", "Homemade Yagi", "PVC Yagi mk2")
+
+    // Contacts: how many have been made (for the default name) and which one is active.
+    val CONTACT_COUNTER = int("contacts", "counter", 0, 11)
+    val ACTIVE_CONTACT = string("contacts", "active", "", "c0011")
+
     // Tone range carried between sessions.
     val TONE_FLOOR = string(SETTINGS, "toneFloor", "", "-103.6")
     val TONE_TOP = string(SETTINGS, "toneTop", "", "-88.9")

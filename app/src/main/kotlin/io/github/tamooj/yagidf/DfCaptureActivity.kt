@@ -2,6 +2,7 @@ package io.github.tamooj.yagidf
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
@@ -33,6 +34,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import yagidf.core.Angles
 import yagidf.core.AntennaPattern
+import yagidf.core.Bearing
+import yagidf.core.LatLon
 import yagidf.core.DfCapture
 import yagidf.core.HeadingSample
 import yagidf.core.LevelBlock
@@ -70,6 +73,16 @@ class DfCaptureActivity : Activity(), SensorEventListener {
     private lateinit var hostField: EditText
     private lateinit var streamButton: Button
     @Volatile private var haveFix = false
+    @Volatile private var lastLoc: Location? = null
+    private lateinit var contacts: ContactsPage
+    private lateinit var saveButton: Button
+    private lateinit var gainField: EditText
+    private lateinit var antennaField: EditText
+
+    /** The last good fit, waiting to be saved into a contact. */
+    private class Pending(val bearing: Bearing, val base: String?, val warnings: Int)
+    @Volatile private var pending: Pending? = null
+    @Volatile private var captureMhz = Double.NaN
     private val ui = Handler(Looper.getMainLooper())
 
     private val rot = FloatArray(9)
@@ -173,9 +186,19 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         padField = field("RX pad, dB", Settings.text(this, Prefs.PAD), true, Prefs.PAD)
         widthField = field("assumed beamwidth (3 dB), degrees", Settings.text(this, Prefs.WIDTH), true, Prefs.WIDTH)
         keepField = field("captures to keep", Settings.text(this, Prefs.KEEP), false, Prefs.KEEP)
+        gainField = field("Yagi gain, dBi", Settings.text(this, Prefs.GAIN), true, Prefs.GAIN).apply { inputType = inputType or InputType.TYPE_NUMBER_FLAG_SIGNED }
+        antennaField = EditText(this).apply {
+            hint = "antenna label"; setText(Settings.text(this@DfCaptureActivity, Prefs.ANTENNA)); setSingleLine()
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { val v = s.toString().trim(); if (v.isNotEmpty()) Settings.setText(this@DfCaptureActivity, Prefs.ANTENNA, v) }
+            })
+        }
         for ((label, f) in listOf("Signal frequency, MHz" to freq, "Capture time, s" to seconds,
             "RX pad between antenna and tinySA, dB (0 if the pad is on the radio)" to padField, "Assumed Yagi beamwidth (3 dB), deg" to widthField,
-            "Capture sessions to keep (the oldest are deleted; about 0.4 MB per minute)" to keepField)) {
+            "Capture sessions to keep (the oldest are deleted; about 0.4 MB per minute)" to keepField,
+            "Yagi gain, dBi (a guess until measured; used for the distance estimate)" to gainField, "Antenna label (saved with each bearing)" to antennaField)) {
             setup.addView(TextView(this).apply { text = label; textSize = 11f })
             setup.addView(f)
         }
@@ -228,11 +251,15 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         peakText = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 14f; gravity = Gravity.END }
         statusText = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; maxLines = 5; maxWidth = dp(260f) }
         startButton = btn("Start capture") { if (running) stopRequested = true else start() }
+        saveButton = btn("Save bearing") { askSave() }.apply { visibility = View.GONE }
         val m = dp(10f)
         val livePage = FrameLayout(this).apply {
             addView(polar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             addView(statusText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(m, m, m, m) })
-            addView(startButton, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(m, m, m, m) })
+            addView(LinearLayout(this@DfCaptureActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(startButton); addView(saveButton)
+            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(m, m, m, m) })
             addView(headingText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(m, m, m, m) })
             addView(LinearLayout(this@DfCaptureActivity).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.END
@@ -243,9 +270,10 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         // ---- Log tab ----
         val logPage = ScrollView(this).apply { addView(Ui.column(this@DfCaptureActivity).apply { addView(result) }) }
 
-        pages += settingsPage; pages += livePage; pages += logPage
+        contacts = ContactsPage(this, pal)
+        pages += settingsPage; pages += livePage; pages += contacts.view; pages += logPage
         val tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for ((i, name) in listOf("Settings", "Live", "Log").withIndex()) {
+        for ((i, name) in listOf("Settings", "Live", "Contacts", "Log").withIndex()) {
             val b = Button(this).apply { isAllCaps = false; text = name; setOnClickListener { selectTab(i) } }
             tabButtons += b
             tabBar.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -274,6 +302,7 @@ class DfCaptureActivity : Activity(), SensorEventListener {
     }
 
     private fun selectTab(idx: Int) {
+        if (idx == 2) contacts.show()
         pages.forEachIndexed { i, p -> p.visibility = if (i == idx) View.VISIBLE else View.GONE }
         tabButtons.forEachIndexed { i, b ->
             b.setTypeface(null, if (i == idx) Typeface.BOLD else Typeface.NORMAL)
@@ -295,6 +324,7 @@ class DfCaptureActivity : Activity(), SensorEventListener {
     private fun setDeclinationFrom(l: Location) {
         declination = GeomagneticField(l.latitude.toFloat(), l.longitude.toFloat(), l.altitude.toFloat(), System.currentTimeMillis()).declination.toDouble()
         haveFix = true
+        lastLoc = l
     }
 
     private fun startGps() {
@@ -492,6 +522,9 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         if (mhz < 240.0 || mhz > 960.0) say("Note: ${mhz} MHz is outside the HIGH input range (240-960 MHz); use the low input for that.")
         if (pad < 20.0) say("Note: no RX pad entered. If the radio is close, keep a pad in line: the capture stops by itself above $INPUT_LIMIT_DBM dBm at the analyzer.")
         saveFields()
+        captureMhz = mhz
+        pending = null
+        saveButton.visibility = View.GONE
 
         headings.clear(); levels.clear(); lastLevel = Double.NaN
         polar.clear(); peakHold = Double.NaN
@@ -573,11 +606,16 @@ class DfCaptureActivity : Activity(), SensorEventListener {
                 mapOf("h" to it.headingDeg, "dbm" to it.levelDb, "sd" to it.levelSdDb, "hsd" to it.headingSdDeg, "n" to it.blocks)
             }))
         }
+        lastBase = null
         sb.appendLine("saved: " + saveCsv(hs, ls))
+        if (r != null) pending = makePending(r, pad, width, sb)
         // Headings at 10 per second only: the full 100 per second is in the saved CSV and would overflow the stream.
         DevStream.client?.let { c -> hs.forEachIndexed { i, h -> if (i % 10 == 0) c.event("df_heading", mapOf("tSec" to h.tSec, "h" to h.headingDeg)) } }
         status = "idle"
-        runOnUiThread { result.text = (result.text.toString() + "\n" + sb).trim(); startButton.text = "Start capture" }
+        runOnUiThread {
+            result.text = (result.text.toString() + "\n" + sb).trim(); startButton.text = "Start capture"
+            saveButton.visibility = if (pending != null) View.VISIBLE else View.GONE
+        }
     }
 
     private fun saveCsv(hs: List<HeadingSample>, ls: List<LevelBlock>): String = try {
@@ -585,9 +623,55 @@ class DfCaptureActivity : Activity(), SensorEventListener {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         File(dir, "df-$stamp-headings.csv").writeText("t_s,heading_mag\n" + hs.joinToString("\n") { "${it.tSec},${it.headingDeg}" })
         File(dir, "df-$stamp-levels.csv").writeText("t_s,dbm\n" + ls.joinToString("\n") { "${it.tSec},${it.dbm}" })
+        lastBase = "df-$stamp"
         val removed = pruneCaptures()
         "${dir.path}/df-$stamp-*.csv" + if (removed > 0) "\nremoved $removed old capture(s) (keeping ${keepCount()})" else ""
     } catch (e: Exception) { "could not save: ${e.message}" }
+
+    @Volatile private var lastBase: String? = null
+
+    /** Turns a fit into a bearing summary that can be saved into a contact. Needs a GPS fix to know where we stood. */
+    private fun makePending(r: yagidf.core.DfResult, pad: Double, width: Double, sb: StringBuilder): Pending? {
+        val loc = lastLoc
+        if (loc == null) { sb.appendLine("Cannot save this bearing: no GPS fix."); notice = "Fit done, but no GPS fix: cannot save."; return null }
+        val b = Bearing(
+            id = "", timeMs = System.currentTimeMillis(),
+            position = LatLon(loc.latitude, loc.longitude), positionAccuracyM = loc.accuracy.toDouble(),
+            bearingTrueDeg = Angles.wrap360(r.fit.bearingDeg + declination), sigmaDeg = r.fit.sigmaDeg,
+            freqMHz = captureMhz, peakDbm = r.peakEffectiveDbm - pad, padDb = pad,
+            beamwidthDeg = width,
+            gainDbi = Settings.text(this, Prefs.GAIN).toDoubleOrNull() ?: 6.0,
+            antenna = Settings.text(this, Prefs.ANTENNA), capture = null,
+        )
+        return Pending(b, lastBase, r.warnings.size)
+    }
+
+    private fun askSave() {
+        val p = pending ?: return
+        val b = p.bearing
+        val active = contacts.activeName()
+        val msg = "%.0f\u00B0 true (\u00B1%.0f), %.4f MHz\nfrom %.5f, %.5f (\u00B1%.0f m)%s".format(
+            b.bearingTrueDeg, b.sigmaDeg, b.freqMHz, b.position.latDeg, b.position.lonDeg, b.positionAccuracyM,
+            if (p.warnings > 0) "\n${p.warnings} fit warning(s): see Log." else "")
+        AlertDialog.Builder(this).setTitle("Save this bearing?").setMessage(msg).apply {
+            if (active != null) setPositiveButton("Add to $active") { _, _ -> savePending(true) }
+            setNeutralButton("New contact") { _, _ -> savePending(false) }
+            setNegativeButton("Cancel", null)
+        }.show()
+    }
+
+    private fun savePending(intoActive: Boolean) {
+        val p = pending ?: return
+        try {
+            val dir = getExternalFilesDir(null) ?: filesDir
+            val levelsCsv = p.base?.let { File(dir, "$it-levels.csv").takeIf { f -> f.isFile }?.readText() }
+            val headingsCsv = p.base?.let { File(dir, "$it-headings.csv").takeIf { f -> f.isFile }?.readText() }
+            val name = contacts.addBearing(p.bearing, p.base ?: "", levelsCsv, headingsCsv, intoActive)
+            pending = null
+            saveButton.visibility = View.GONE
+            say("Saved bearing into $name. See the Contacts tab.")
+        } catch (e: Exception) { say("Could not save bearing: ${e.message}") }
+    }
 
     private fun keepCount() = (Settings.text(this, Prefs.KEEP).toIntOrNull() ?: 20).coerceIn(1, 1000)
 

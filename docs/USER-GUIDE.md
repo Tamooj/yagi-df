@@ -58,3 +58,14 @@ A steady tone whose pitch follows the signal. In **Auto** range the lowest note 
 | The tone is silent | Sound off in Settings; no signal clearly above the noise yet; or the frequency is wrong. |
 | Bearings are consistently off by a fixed angle | Re-do the boom offset. |
 | "no GPS fix yet" on Live | True north needs a fix for declination. Wait for a fix, or use magnetic north. |
+
+## Contacts
+
+A contact is one signal you are tracking down. Take a capture; when the fit is good a **Save bearing** button appears on the Live tab. It needs a GPS fix.
+
+- Tap it to add the bearing to the active contact, or start a new one. New contacts are named like `contact-011-jan-01-2027`; rename them any time.
+- The **Contacts** tab lists contacts. Open one to edit its name and notes, set a power guess and surroundings, and see each bearing.
+- Each bearing keeps its raw stream by default, so it can be refitted later. **Drop raw stream** keeps only the summary.
+- With two or more bearings the tab shows a best-guess position and a 90% region, and warns when the bearings cross at a poor angle.
+- With a power guess set, each bearing shows a rough distance range. It is a guide only: it depends on the Yagi gain (Settings tab, 6 dBi until measured) and on ground bounce.
+- Contacts are kept in the app's `contacts` folder and are not removed by the capture-retention limit.
